@@ -1,0 +1,69 @@
+{
+  "seed": "002881",
+  "generated_at": "2026-03-29 23:34:41",
+  "groups": [
+    {
+      "name": "seed_002881_v1",
+      "seed": "002881",
+      "variant": "balanced",
+      "symbols": [
+        "002881",
+        "300504",
+        "603118",
+        "003031",
+        "600775",
+        "603083",
+        "002313",
+        "600734",
+        "003040"
+      ],
+      "meta": {
+        "seed_only_target": true,
+        "reduced_pool_size": 20,
+        "final_size": 8
+      }
+    },
+    {
+      "name": "seed_002881_v2",
+      "seed": "002881",
+      "variant": "high_corr",
+      "symbols": [
+        "002881",
+        "300504",
+        "600775",
+        "003031",
+        "600734",
+        "002313",
+        "603118",
+        "603083",
+        "003040"
+      ],
+      "meta": {
+        "seed_only_target": true,
+        "reduced_pool_size": 20,
+        "final_size": 8
+      }
+    },
+    {
+      "name": "seed_002881_v3",
+      "seed": "002881",
+      "variant": "stable_vol",
+      "symbols": [
+        "002881",
+        "003040",
+        "002313",
+        "603083",
+        "603118",
+        "600734",
+        "600775",
+        "300504",
+        "003031"
+      ],
+      "meta": {
+        "seed_only_target": true,
+        "reduced_pool_size": 20,
+        "final_size": 8
+      }
+    }
+  ]
+}

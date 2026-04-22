@@ -1,0 +1,13 @@
+{
+  "group_name": "seed_002010_v1",
+  "seed": "002010",
+  "trade_score": 0.3,
+  "hitrate": 41.46341463414634,
+  "avg_ret": 0.3459257772192359,
+  "cum_ret": 14.93211785662849,
+  "profit_factor": 7.565399435341039,
+  "max_drawdown": -1.8376776948571096,
+  "recent20_avg_ret": 0.0153139210306108,
+  "recent60_avg_ret": 0.3459257772192359,
+  "seed_group_rank": 1
+}

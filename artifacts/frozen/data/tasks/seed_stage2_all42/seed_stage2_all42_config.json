@@ -1,0 +1,429 @@
+{
+  "name": "seed_stage2_all42",
+  "description": "All 42 stage2 seeds (horizon=1, context_len=30) from batch 20260416. Full set including seeds not in final28.",
+  "source_batch": "artifacts/frozen/data/tasks/seed_stage2_final28_batch_20260416_092647",
+  "generated_at": "2026-04-21 18:40:15",
+  "total_seeds": 42,
+  "seeds": [
+    {
+      "seed": 601619,
+      "best_group": "seed_601619_v2",
+      "task": "seed_group_eval_601619_20260416_191701",
+      "best_trade_score": 0.5555555555555556,
+      "best_hitrate": 17.073170731707318,
+      "best_recent20_avg_ret": 0.0,
+      "best_recent60_avg_ret": 0.0468462552284685,
+      "best_cum_ret": 1.7782563374177052
+    },
+    {
+      "seed": 601789,
+      "best_group": "seed_601789_v1",
+      "task": "seed_group_eval_601789_20260416_184136",
+      "best_trade_score": 0.4625,
+      "best_hitrate": 21.951219512195124,
+      "best_recent20_avg_ret": 0.0,
+      "best_recent60_avg_ret": 0.1065092638316677,
+      "best_cum_ret": 4.380961051916965
+    },
+    {
+      "seed": 601860,
+      "best_group": "seed_601860_v1",
+      "task": "seed_group_eval_601860_20260416_185817",
+      "best_trade_score": 0.4555555555555556,
+      "best_hitrate": 29.268292682926827,
+      "best_recent20_avg_ret": 0.0,
+      "best_recent60_avg_ret": 0.0617656163962149,
+      "best_cum_ret": 2.5520397462265976
+    },
+    {
+      "seed": 300307,
+      "best_group": "seed_300307_v2",
+      "task": "seed_group_eval_300307_20260416_182338",
+      "best_trade_score": 0.4,
+      "best_hitrate": 31.70731707317073,
+      "best_recent20_avg_ret": 0.0,
+      "best_recent60_avg_ret": 0.117796657198086,
+      "best_cum_ret": 4.552863445901667
+    },
+    {
+      "seed": 300200,
+      "best_group": "seed_300200_v1",
+      "task": "seed_group_eval_300200_20260416_141704",
+      "best_trade_score": 0.4,
+      "best_hitrate": 26.82926829268293,
+      "best_recent20_avg_ret": 0.0948944361880421,
+      "best_recent60_avg_ret": 0.0156220109713059,
+      "best_cum_ret": -2.788968377273604
+    },
+    {
+      "seed": 603679,
+      "best_group": "seed_603679_v3",
+      "task": "seed_group_eval_603679_20260416_124124",
+      "best_trade_score": 0.3777777777777778,
+      "best_hitrate": 31.70731707317073,
+      "best_recent20_avg_ret": 0.1339868735522031,
+      "best_recent60_avg_ret": -0.1492670157969724,
+      "best_cum_ret": -6.130034641032534
+    },
+    {
+      "seed": 600409,
+      "best_group": "seed_600409_v1",
+      "task": "seed_group_eval_600409_20260416_120149",
+      "best_trade_score": 0.375,
+      "best_hitrate": 26.82926829268293,
+      "best_recent20_avg_ret": 0.1748438412323594,
+      "best_recent60_avg_ret": 0.0695286318659782,
+      "best_cum_ret": 2.8493328951318064
+    },
+    {
+      "seed": 600871,
+      "best_group": "seed_600871_v1",
+      "task": "seed_group_eval_600871_20260416_195939",
+      "best_trade_score": 0.3714285714285715,
+      "best_hitrate": 39.02439024390244,
+      "best_recent20_avg_ret": -0.3011126443743706,
+      "best_recent60_avg_ret": 0.7091651738780301,
+      "best_cum_ret": 31.34449678993978
+    },
+    {
+      "seed": 603321,
+      "best_group": "seed_603321_v1",
+      "task": "seed_group_eval_603321_20260416_122231",
+      "best_trade_score": 0.3555555555555555,
+      "best_hitrate": 29.268292682926827,
+      "best_recent20_avg_ret": 0.1341964351013302,
+      "best_recent60_avg_ret": -0.0687488749418862,
+      "best_cum_ret": -2.9766771664528013
+    },
+    {
+      "seed": 300294,
+      "best_group": "seed_300294_v1",
+      "task": "seed_group_eval_300294_20260416_173538",
+      "best_trade_score": 0.35,
+      "best_hitrate": 31.70731707317073,
+      "best_recent20_avg_ret": 0.0067111360840499,
+      "best_recent60_avg_ret": -0.0133460921394388,
+      "best_cum_ret": -0.6028636805650245
+    },
+    {
+      "seed": 663,
+      "best_group": "seed_000663_v1",
+      "task": "seed_group_eval_000663_20260416_140844",
+      "best_trade_score": 0.325,
+      "best_hitrate": 36.58536585365854,
+      "best_recent20_avg_ret": 0.0967863714322447,
+      "best_recent60_avg_ret": 0.1378851783711736,
+      "best_cum_ret": 5.6089714655478184
+    },
+    {
+      "seed": 600481,
+      "best_group": "seed_600481_v1",
+      "task": "seed_group_eval_600481_20260416_100316",
+      "best_trade_score": 0.3142857142857143,
+      "best_hitrate": 34.146341463414636,
+      "best_recent20_avg_ret": 0.5015391856431961,
+      "best_recent60_avg_ret": 0.6353796073576299,
+      "best_cum_ret": 25.906315224900723
+    },
+    {
+      "seed": 2617,
+      "best_group": "seed_002617_v1",
+      "task": "seed_group_eval_002617_20260416_131937",
+      "best_trade_score": 0.3111111111111111,
+      "best_hitrate": 31.70731707317073,
+      "best_recent20_avg_ret": 0.1230949815362691,
+      "best_recent60_avg_ret": -0.066537633765398,
+      "best_cum_ret": -2.7747835816621325
+    },
+    {
+      "seed": 688234,
+      "best_group": "seed_688234_v2",
+      "task": "seed_group_eval_688234_20260416_105325",
+      "best_trade_score": 0.3111111111111111,
+      "best_hitrate": 24.390243902439025,
+      "best_recent20_avg_ret": 0.360376164317131,
+      "best_recent60_avg_ret": -0.2254501871037774,
+      "best_cum_ret": -9.476031904535166
+    },
+    {
+      "seed": 2010,
+      "best_group": "seed_002010_v1",
+      "task": "seed_group_eval_002010_20260416_171533",
+      "best_trade_score": 0.3,
+      "best_hitrate": 41.46341463414634,
+      "best_recent20_avg_ret": 0.0153139210306108,
+      "best_recent60_avg_ret": 0.3459257772192359,
+      "best_cum_ret": 14.93211785662849
+    },
+    {
+      "seed": 2641,
+      "best_group": "seed_002641_v1",
+      "task": "seed_group_eval_002641_20260416_150726",
+      "best_trade_score": 0.3,
+      "best_hitrate": 36.58536585365854,
+      "best_recent20_avg_ret": 0.0773108750581741,
+      "best_recent60_avg_ret": 0.0876730058069636,
+      "best_cum_ret": 3.63442803001095
+    },
+    {
+      "seed": 2682,
+      "best_group": "seed_002682_v1",
+      "task": "seed_group_eval_002682_20260416_111127",
+      "best_trade_score": 0.3,
+      "best_hitrate": 34.146341463414636,
+      "best_recent20_avg_ret": 0.2985575422644615,
+      "best_recent60_avg_ret": -0.0154471067461843,
+      "best_cum_ret": -0.9641894815603512
+    },
+    {
+      "seed": 300625,
+      "best_group": "seed_300625_v1",
+      "task": "seed_group_eval_300625_20260416_133932",
+      "best_trade_score": 0.3,
+      "best_hitrate": 34.146341463414636,
+      "best_recent20_avg_ret": 0.1099217275623232,
+      "best_recent60_avg_ret": 0.1646495662720465,
+      "best_cum_ret": 6.869235388303041
+    },
+    {
+      "seed": 2014,
+      "best_group": "seed_002014_v1",
+      "task": "seed_group_eval_002014_20260416_155733",
+      "best_trade_score": 0.3,
+      "best_hitrate": 34.146341463414636,
+      "best_recent20_avg_ret": 0.0655737100169062,
+      "best_recent60_avg_ret": 0.0988799641363141,
+      "best_cum_ret": 4.03124279485747
+    },
+    {
+      "seed": 96,
+      "best_group": "seed_000096_v1",
+      "task": "seed_group_eval_000096_20260416_135819",
+      "best_trade_score": 0.3,
+      "best_hitrate": 31.70731707317073,
+      "best_recent20_avg_ret": 0.1023933780379593,
+      "best_recent60_avg_ret": 0.1399406561309971,
+      "best_cum_ret": 5.713458760313084
+    },
+    {
+      "seed": 2148,
+      "best_group": "seed_002148_v2",
+      "task": "seed_group_eval_002148_20260416_153932",
+      "best_trade_score": 0.2888888888888888,
+      "best_hitrate": 31.70731707317073,
+      "best_recent20_avg_ret": 0.0662707677111029,
+      "best_recent60_avg_ret": -0.0250241543143624,
+      "best_cum_ret": -1.0860035464809847
+    },
+    {
+      "seed": 2136,
+      "best_group": "seed_002136_v1",
+      "task": "seed_group_eval_002136_20260416_163933",
+      "best_trade_score": 0.2666666666666666,
+      "best_hitrate": 36.58536585365854,
+      "best_recent20_avg_ret": 0.0586856715381145,
+      "best_recent60_avg_ret": 0.1740904275055338,
+      "best_cum_ret": 7.2574664178524095
+    },
+    {
+      "seed": 420,
+      "best_group": "seed_000420_v1",
+      "task": "seed_group_eval_000420_20260416_165133",
+      "best_trade_score": 0.25,
+      "best_hitrate": 36.58536585365854,
+      "best_recent20_avg_ret": 0.0213675014674663,
+      "best_recent60_avg_ret": 0.0378809596707181,
+      "best_cum_ret": 1.4911801319986706
+    },
+    {
+      "seed": 603303,
+      "best_group": "seed_603303_v1",
+      "task": "seed_group_eval_603303_20260416_152126",
+      "best_trade_score": 0.2444444444444445,
+      "best_hitrate": 39.02439024390244,
+      "best_recent20_avg_ret": 0.0703729083761572,
+      "best_recent60_avg_ret": 0.3766541945657171,
+      "best_cum_ret": 16.088148375573574
+    },
+    {
+      "seed": 300782,
+      "best_group": "seed_300782_v2",
+      "task": "seed_group_eval_300782_20260416_162135",
+      "best_trade_score": 0.2444444444444444,
+      "best_hitrate": 39.02439024390244,
+      "best_recent20_avg_ret": 0.0603958370629698,
+      "best_recent60_avg_ret": 0.0657546299895862,
+      "best_cum_ret": 2.573752496128745
+    },
+    {
+      "seed": 2176,
+      "best_group": "seed_002176_v1",
+      "task": "seed_group_eval_002176_20260416_193824",
+      "best_trade_score": 0.2444444444444444,
+      "best_hitrate": 29.268292682926827,
+      "best_recent20_avg_ret": 0.0,
+      "best_recent60_avg_ret": 0.0202667740423504,
+      "best_cum_ret": 0.4076937461725771
+    },
+    {
+      "seed": 600530,
+      "best_group": "seed_600530_v1",
+      "task": "seed_group_eval_600530_20260416_114747",
+      "best_trade_score": 0.2428571428571428,
+      "best_hitrate": 29.268292682926827,
+      "best_recent20_avg_ret": 0.2030877582728863,
+      "best_recent60_avg_ret": 0.0565713555438489,
+      "best_cum_ret": 2.1994986695840657
+    },
+    {
+      "seed": 601238,
+      "best_group": "seed_601238_v1",
+      "task": "seed_group_eval_601238_20260416_172535",
+      "best_trade_score": 0.24,
+      "best_hitrate": 36.58536585365854,
+      "best_recent20_avg_ret": 0.0134167959913611,
+      "best_recent60_avg_ret": 0.0293796206256601,
+      "best_cum_ret": 1.0317231473915944
+    },
+    {
+      "seed": 600967,
+      "best_group": "seed_600967_v1",
+      "task": "seed_group_eval_600967_20260416_174742",
+      "best_trade_score": 0.2222222222222222,
+      "best_hitrate": 39.02439024390244,
+      "best_recent20_avg_ret": 0.0029674268444068,
+      "best_recent60_avg_ret": 0.0890454057342849,
+      "best_cum_ret": 2.772043717583439
+    },
+    {
+      "seed": 600370,
+      "best_group": "seed_600370_v1",
+      "task": "seed_group_eval_600370_20260416_165937",
+      "best_trade_score": 0.175,
+      "best_hitrate": 34.146341463414636,
+      "best_recent20_avg_ret": 0.021032728254795,
+      "best_recent60_avg_ret": 0.3014409267230005,
+      "best_cum_ret": 12.208229569057982
+    },
+    {
+      "seed": 600493,
+      "best_group": "seed_600493_v1",
+      "task": "seed_group_eval_600493_20260416_143314",
+      "best_trade_score": 0.175,
+      "best_hitrate": 31.70731707317073,
+      "best_recent20_avg_ret": 0.08782927878201,
+      "best_recent60_avg_ret": 0.0315825855245859,
+      "best_cum_ret": 1.2050599942256213
+    },
+    {
+      "seed": 2172,
+      "best_group": "seed_002172_v2",
+      "task": "seed_group_eval_002172_20260416_144914",
+      "best_trade_score": 0.1666666666666666,
+      "best_hitrate": 36.58536585365854,
+      "best_recent20_avg_ret": 0.0808316096663475,
+      "best_recent60_avg_ret": 0.4393898314092218,
+      "best_cum_ret": 19.062332693850426
+    },
+    {
+      "seed": 600340,
+      "best_group": "seed_600340_v1",
+      "task": "seed_group_eval_600340_20260416_101709",
+      "best_trade_score": 0.1555555555555555,
+      "best_hitrate": 39.02439024390244,
+      "best_recent20_avg_ret": 0.4206478083506226,
+      "best_recent60_avg_ret": 0.2335159403340118,
+      "best_cum_ret": 8.936751685867117
+    },
+    {
+      "seed": 683,
+      "best_group": "seed_000683_v1",
+      "task": "seed_group_eval_000683_20260416_113943",
+      "best_trade_score": 0.15,
+      "best_hitrate": 31.70731707317073,
+      "best_recent20_avg_ret": 0.2564028464257717,
+      "best_recent60_avg_ret": 0.0759088593285258,
+      "best_cum_ret": 2.664385122202062
+    },
+    {
+      "seed": 603213,
+      "best_group": "seed_603213_v2",
+      "task": "seed_group_eval_603213_20260416_130009",
+      "best_trade_score": 0.1444444444444444,
+      "best_hitrate": 36.58536585365854,
+      "best_recent20_avg_ret": 0.1290607801638543,
+      "best_recent60_avg_ret": 0.055056036359108,
+      "best_cum_ret": 2.259540391867576
+    },
+    {
+      "seed": 600985,
+      "best_group": "seed_600985_v1",
+      "task": "seed_group_eval_600985_20260416_094507",
+      "best_trade_score": 0.1333333333333333,
+      "best_hitrate": 36.58536585365854,
+      "best_recent20_avg_ret": 0.5402468121610582,
+      "best_recent60_avg_ret": 0.3856071222732525,
+      "best_cum_ret": 16.42382723711475
+    },
+    {
+      "seed": 603226,
+      "best_group": "seed_603226_v3",
+      "task": "seed_group_eval_603226_20260416_112135",
+      "best_trade_score": 0.1222222222222222,
+      "best_hitrate": 41.46341463414634,
+      "best_recent20_avg_ret": 0.2801068057306111,
+      "best_recent60_avg_ret": 0.2075961444572341,
+      "best_cum_ret": 8.286904554428464
+    },
+    {
+      "seed": 300132,
+      "best_group": "seed_300132_v1",
+      "task": "seed_group_eval_300132_20260416_160933",
+      "best_trade_score": 0.0999999999999999,
+      "best_hitrate": 43.90243902439025,
+      "best_recent20_avg_ret": 0.0611022813245654,
+      "best_recent60_avg_ret": 0.0613190574435199,
+      "best_cum_ret": 2.2219006510244332
+    },
+    {
+      "seed": 300027,
+      "best_group": "seed_300027_v1",
+      "task": "seed_group_eval_300027_20260416_103517",
+      "best_trade_score": 0.0888888888888888,
+      "best_hitrate": 34.146341463414636,
+      "best_recent20_avg_ret": 0.4142171121202409,
+      "best_recent60_avg_ret": 0.393914417704431,
+      "best_cum_ret": 16.87237752863153
+    },
+    {
+      "seed": 600292,
+      "best_group": "seed_600292_v1",
+      "task": "seed_group_eval_600292_20260416_121026",
+      "best_trade_score": 0.0666666666666666,
+      "best_hitrate": 48.78048780487805,
+      "best_recent20_avg_ret": 0.1492450083605945,
+      "best_recent60_avg_ret": 0.2926772795390429,
+      "best_cum_ret": 12.384883853155236
+    },
+    {
+      "seed": 603505,
+      "best_group": "seed_603505_v1",
+      "task": "seed_group_eval_603505_20260416_180541",
+      "best_trade_score": 0.0666666666666666,
+      "best_hitrate": 39.02439024390244,
+      "best_recent20_avg_ret": 0.0025733991060405,
+      "best_recent60_avg_ret": 0.0447213903875885,
+      "best_cum_ret": 1.7470471681904742
+    },
+    {
+      "seed": 300688,
+      "best_group": "seed_300688_v1",
+      "task": "seed_group_eval_300688_20260416_092648",
+      "best_trade_score": 0.0444444444444444,
+      "best_hitrate": 36.58536585365854,
+      "best_recent20_avg_ret": 0.5687749804928899,
+      "best_recent60_avg_ret": 0.2877345899256264,
+      "best_cum_ret": 11.988444176369995
+    }
+  ]
+}

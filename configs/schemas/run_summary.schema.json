@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["stable_version", "provider", "prediction_rows", "top_candidates_rows", "data_cutoff_date"],
+  "properties": {
+    "stable_version": { "type": "string" },
+    "provider": { "type": "string" },
+    "prediction_rows": { "type": "integer" },
+    "top_candidates_rows": { "type": "integer" },
+    "data_cutoff_date": { "type": "string" }
+  }
+}

@@ -1,0 +1,17 @@
+Metadata-Version: 2.4
+Name: timesfm-stable-v1
+Version: 1.0.0
+Summary: Standalone stable-v1 production project for final10 live prediction
+Requires-Python: >=3.10
+Requires-Dist: pandas>=2.0.2
+Requires-Dist: numpy>=1.26.4
+Requires-Dist: duckdb>=1.0.0
+Requires-Dist: scikit-learn>=1.3
+Requires-Dist: akshare
+Requires-Dist: tushare
+Requires-Dist: torch
+Requires-Dist: matplotlib>=3.7.1
+Requires-Dist: safetensors
+Requires-Dist: huggingface-hub
+Requires-Dist: einshape
+Requires-Dist: PyYAML>=6.0

@@ -1,0 +1,27 @@
+app:
+  stable_version: stable-v1
+
+defaults:
+  provider: duckdb
+  market_duckdb: data/market.duckdb
+  index_duckdb: data/index_market.duckdb
+  horizon: 5
+  top_k: 20
+  context_length: 30
+  akshare_adjust: qfq
+
+runtime:
+  runs_dir: runs
+  latest_dir: latest
+  logs_dir: logs
+  tmp_dir: tmp
+  refresh_latest: true
+  write_group_outputs: true
+
+artifacts:
+  manifest: artifacts/frozen/manifest.json
+  config_json: artifacts/frozen/data/tasks/ultra_quick_20260421_172451/config.json
+  adapter_path: artifacts/frozen/data/tasks/ultra_quick_20260421_172451/adapter.pth
+  group_definitions_dir: data/group_definitions
+  model_dir: artifacts/vendor/local_timesfm_model
+  timesfm_src_dir: artifacts/vendor/timesfm-master/src

@@ -1,0 +1,17 @@
+==========================================
+Weekly Prediction Evaluation
+==========================================
+Configuration:
+  Historical Windows: 30,60,90,120
+  Group Definitions:  data/group_definitions_all42
+  Market DuckDB:      data/market.duckdb
+  Index DuckDB:       data/index_market.duckdb
+  Test Days:          60
+  Min Days:           300
+  Feature Set:        full
+  Parallel Jobs:      1
+  Output Dir:         stable-v1/runs
+  Resume:             false
+==========================================
+
+/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/.venv/bin/python: Error while finding module specification for 'weekly_prediction.weekly_prediction_cli' (ModuleNotFoundError: No module named 'weekly_prediction')

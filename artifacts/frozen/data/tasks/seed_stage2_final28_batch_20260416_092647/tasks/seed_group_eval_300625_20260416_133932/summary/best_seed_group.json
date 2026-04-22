@@ -1,0 +1,13 @@
+{
+  "group_name": "seed_300625_v1",
+  "seed": "300625",
+  "trade_score": 0.3,
+  "hitrate": 34.146341463414636,
+  "avg_ret": 0.1646495662720465,
+  "cum_ret": 6.869235388303041,
+  "profit_factor": 2.5550584659452844,
+  "max_drawdown": -2.46532906582988,
+  "recent20_avg_ret": 0.1099217275623232,
+  "recent60_avg_ret": 0.1646495662720465,
+  "seed_group_rank": 1
+}

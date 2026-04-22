@@ -1,0 +1,12 @@
+{
+  "seed": "000596",
+  "window": 30,
+  "horizon": 5,
+  "test_days": 60,
+  "min_days": 300,
+  "feature_set": "full",
+  "adapter_path": "stable-v1/artifacts/frozen/data/tasks/ultra_quick_20260421_172451/adapter.pth",
+  "timestamp": "20260421_172451",
+  "description": "Ultra quick test: Weekly prediction (horizon=5) for seed 000596 with 30-day window (seed only, no companions)",
+  "note": "This is a minimal test configuration using only the seed stock for training"
+}

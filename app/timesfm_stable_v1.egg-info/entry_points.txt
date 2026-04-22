@@ -1,0 +1,3 @@
+[console_scripts]
+timesfm-stable-v1 = timesfm_stable_v1.cli:main
+timesfm-stable-v1-live = timesfm_stable_v1.cli:main

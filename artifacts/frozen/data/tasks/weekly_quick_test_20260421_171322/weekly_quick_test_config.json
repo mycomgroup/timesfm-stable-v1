@@ -1,0 +1,13 @@
+{
+  "seed": "000596",
+  "window": 30,
+  "horizon": 5,
+  "test_days": 60,
+  "min_days": 300,
+  "feature_set": "full",
+  "adapter_path": "stable-v1/artifacts/frozen/data/tasks/weekly_quick_test_batch_20260421_171322/tasks/seed_000596_30d/adapter.pth",
+  "results_path": "stable-v1/artifacts/frozen/data/tasks/weekly_quick_test_batch_20260421_171322/tasks/seed_000596_30d/results.csv",
+  "metrics_path": "stable-v1/artifacts/frozen/data/tasks/weekly_quick_test_batch_20260421_171322/tasks/seed_000596_30d/metrics.json",
+  "timestamp": "20260421_171322",
+  "description": "Weekly prediction (horizon=5) for seed 000596 with 30-day window"
+}

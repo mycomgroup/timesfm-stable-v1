@@ -1,0 +1,23 @@
+{
+  "group": "seed_600493_v2",
+  "train_end": "2025-12-31",
+  "test_start": "2026-01-01",
+  "test_end": "2026-03-10",
+  "rolling_windows": [
+    20,
+    40,
+    60
+  ],
+  "use_patch": true,
+  "mode": "group",
+  "model_type": "ridge",
+  "horizon": 1,
+  "feature_set": "full",
+  "supernode_rules": {
+    "hitrate_min": 51.0,
+    "recent20_avg_ret_min": 0.0,
+    "profit_factor_min": 1.0
+  },
+  "full_results_file": "group_full_results.csv",
+  "top3_summary_file": "group_top3_summary.csv"
+}

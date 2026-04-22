@@ -1,0 +1,27 @@
+app:
+  stable_version: stable-v1
+
+defaults:
+  provider: akshare
+  market_duckdb: data/market.duckdb
+  index_duckdb: data/index_market.duckdb
+  horizon: 1
+  top_k: 20
+  context_length:
+  akshare_adjust: qfq
+
+runtime:
+  runs_dir: runs
+  latest_dir: latest
+  logs_dir: logs
+  tmp_dir: tmp
+  refresh_latest: true
+  write_group_outputs: true
+
+artifacts:
+  manifest: artifacts/frozen/manifest.json
+  config_json: artifacts/frozen/data/tasks/seed_stage2_final28/seed_stage2_final28_config.json
+  batch_dir: artifacts/frozen/data/tasks/seed_stage2_final28_batch_20260416_092647
+  group_definitions_dir: artifacts/frozen/data/group_definitions_all
+  model_dir: artifacts/vendor/local_timesfm_model
+  timesfm_src_dir: artifacts/vendor/timesfm-master/src

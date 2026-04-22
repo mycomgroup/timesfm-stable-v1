@@ -1,0 +1,7 @@
+{
+  "task_parent_dir": "data/tasks/seed_stage2_next_round_batch_20260416_092647/tasks",
+  "status_file": "data/tasks/seed_stage2_next_round_batch_20260416_092647/batch_status.csv",
+  "ok_count": 42,
+  "skip_count": 0,
+  "fail_count": 0
+}

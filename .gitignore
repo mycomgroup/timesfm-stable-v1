@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+runs/*
+!runs/.gitkeep
+latest/*
+!latest/.gitkeep
+logs/*
+!logs/.gitkeep
+tmp/*
+!tmp/.gitkeep
+
