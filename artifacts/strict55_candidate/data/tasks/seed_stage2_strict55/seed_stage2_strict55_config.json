@@ -1,0 +1,19 @@
+{
+  "name": "seed_stage2_strict55",
+  "rule": {
+    "strict_dual_positive": "recent20_avg_ret > 0 and cum_ret > 0"
+  },
+  "source_stage2_csv": "data/tasks/seed_stage2_batch_20260330_000103/stage2_best_groups.csv",
+  "source_old_next_round_csv": "data/tasks/seed_stage2_batch_20260330_000103/next_round_priority_list.csv",
+  "source_old_next_round_batch": "data/tasks/seed_stage2_next_round_batch_20260416_092647",
+  "counts": {
+    "strict55_total": 55,
+    "reuse_28": 28,
+    "rerun_27": 27
+  },
+  "files": {
+    "strict55_seed_list": "data/tasks/seed_stage2_strict55/strict55_seed_list.csv",
+    "reuse_28_list": "data/tasks/seed_stage2_strict55/strict55_reuse_28.csv",
+    "rerun_27_list": "data/tasks/seed_stage2_strict55/strict55_rerun_27.csv"
+  }
+}

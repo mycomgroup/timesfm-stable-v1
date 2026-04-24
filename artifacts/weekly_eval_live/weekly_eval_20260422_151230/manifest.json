@@ -1,0 +1,20 @@
+{
+  "artifact_version": "stable-v1-weekly-eval-live-weekly_eval_20260422_151230",
+  "created_at": "2026-04-24T23:37:14",
+  "selection": {
+    "name": "weekly_eval_20260422_151230",
+    "description": "Weekly eval outputs repackaged for stable-v1 live prediction.",
+    "source_batch": "/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/stable-v1/artifacts/weekly_eval_runs/weekly_eval_20260422_151230"
+  },
+  "frozen": {
+    "config_json": "/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/stable-v1/artifacts/weekly_eval_live/weekly_eval_20260422_151230/data/tasks/weekly_eval_20260422_151230_stable_config/weekly_eval_20260422_151230_stable_config.json",
+    "batch_dir": "/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/stable-v1/artifacts/weekly_eval_live/weekly_eval_20260422_151230/data/tasks/weekly_eval_20260422_151230_live_batch",
+    "stage2_best_groups_csv": "/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/stable-v1/artifacts/weekly_eval_live/weekly_eval_20260422_151230/data/tasks/weekly_eval_20260422_151230_live_batch/stage2_best_groups.csv",
+    "group_definitions_dir": "/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/stable-v1/artifacts/weekly_eval_live/weekly_eval_20260422_151230/data/group_definitions_all42",
+    "group_definition_file_count": 42
+  },
+  "vendor": {
+    "model_dir": "artifacts/vendor/local_timesfm_model",
+    "timesfm_src_dir": "artifacts/vendor/timesfm-master/src"
+  }
+}

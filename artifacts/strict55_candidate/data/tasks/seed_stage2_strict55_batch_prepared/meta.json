@@ -1,0 +1,11 @@
+{
+  "name": "seed_stage2_strict55_batch_prepared",
+  "task_parent_dir": "data/tasks/seed_stage2_strict55_batch_prepared/tasks",
+  "status_file": "data/tasks/seed_stage2_strict55_batch_prepared/batch_status.csv",
+  "reused_ok_count": 28,
+  "ok_count": 27,
+  "pending_rerun_count": 0,
+  "fail_count": 0,
+  "missing_definition_count": 0,
+  "total": 55
+}

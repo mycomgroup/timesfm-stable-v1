@@ -1,0 +1,14 @@
+{
+  "group_name": "seed_300094_v1",
+  "seed": "300094",
+  "seed_status": "ok",
+  "trade_score": 0.275,
+  "hitrate": 57.49999999999999,
+  "avg_ret": 0.3845384862506762,
+  "cum_ret": 15.75637124966125,
+  "profit_factor": 2.08119901509878,
+  "max_drawdown": -6.58818406119167,
+  "recent20_avg_ret": 0.155275841243565,
+  "recent60_avg_ret": 0.3845384862506762,
+  "seed_group_rank": 1
+}

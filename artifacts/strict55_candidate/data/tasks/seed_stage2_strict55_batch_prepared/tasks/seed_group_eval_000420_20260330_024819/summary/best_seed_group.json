@@ -1,0 +1,13 @@
+{
+  "group_name": "seed_000420_v1",
+  "seed": "000420",
+  "trade_score": 0.25,
+  "hitrate": 36.58536585365854,
+  "avg_ret": 0.0378809596707181,
+  "cum_ret": 1.4911801319986706,
+  "profit_factor": 1.4393008273658745,
+  "max_drawdown": -1.5486763790249825,
+  "recent20_avg_ret": 0.0213675014674663,
+  "recent60_avg_ret": 0.0378809596707181,
+  "seed_group_rank": 1
+}

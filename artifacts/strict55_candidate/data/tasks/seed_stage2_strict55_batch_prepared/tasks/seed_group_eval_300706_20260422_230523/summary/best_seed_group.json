@@ -1,0 +1,14 @@
+{
+  "group_name": "seed_300706_v1",
+  "seed": "300706",
+  "seed_status": "ok",
+  "trade_score": 0.4111111111111112,
+  "hitrate": 55.00000000000001,
+  "avg_ret": 0.2947449451312423,
+  "cum_ret": 11.36277819514373,
+  "profit_factor": 1.5557402042879238,
+  "max_drawdown": -7.194773135850818,
+  "recent20_avg_ret": 0.3258235659450292,
+  "recent60_avg_ret": 0.2947449451312423,
+  "seed_group_rank": 1
+}

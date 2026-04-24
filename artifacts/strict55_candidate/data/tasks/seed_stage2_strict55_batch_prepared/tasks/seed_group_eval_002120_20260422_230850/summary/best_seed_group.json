@@ -1,0 +1,14 @@
+{
+  "group_name": "seed_002120_v1",
+  "seed": "002120",
+  "seed_status": "ok",
+  "trade_score": 0.16,
+  "hitrate": 62.5,
+  "avg_ret": 0.1564265112392604,
+  "cum_ret": 6.384396661004188,
+  "profit_factor": 3.2955786858630844,
+  "max_drawdown": -1.5580755420852022,
+  "recent20_avg_ret": 0.2583804866299033,
+  "recent60_avg_ret": 0.1564265112392604,
+  "seed_group_rank": 1
+}

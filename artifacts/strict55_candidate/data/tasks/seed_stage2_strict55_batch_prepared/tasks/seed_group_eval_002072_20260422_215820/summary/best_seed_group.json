@@ -1,0 +1,14 @@
+{
+  "group_name": "seed_002072_v1",
+  "seed": "002072",
+  "seed_status": "ok",
+  "trade_score": 0.3,
+  "hitrate": 47.5,
+  "avg_ret": 0.230735613440629,
+  "cum_ret": 8.693683629538441,
+  "profit_factor": 1.4411218946238702,
+  "max_drawdown": -6.584922844481911,
+  "recent20_avg_ret": 0.2033234428381547,
+  "recent60_avg_ret": 0.230735613440629,
+  "seed_group_rank": 1
+}

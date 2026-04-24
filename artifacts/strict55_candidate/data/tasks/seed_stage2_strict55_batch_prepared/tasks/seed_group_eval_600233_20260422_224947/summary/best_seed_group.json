@@ -1,0 +1,14 @@
+{
+  "group_name": "seed_600233_v1",
+  "seed": "600233",
+  "seed_status": "ok",
+  "trade_score": 0.2,
+  "hitrate": 62.5,
+  "avg_ret": 0.2811079495586455,
+  "cum_ret": 11.644419622718315,
+  "profit_factor": 3.1872309594073727,
+  "max_drawdown": -2.793624096440106,
+  "recent20_avg_ret": 0.1732348895166069,
+  "recent60_avg_ret": 0.2811079495586455,
+  "seed_group_rank": 1
+}

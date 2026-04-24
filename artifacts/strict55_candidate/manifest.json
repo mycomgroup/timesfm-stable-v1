@@ -1,0 +1,35 @@
+{
+  "artifact_version": "stable-v1-strict55-candidate-20260423_090923",
+  "created_at": "2026-04-23T09:09:23+0800",
+  "selection": {
+    "name": "seed_stage2_strict55",
+    "description": "Strict55 candidate artifacts prepared without touching production frozen assets.",
+    "source_batch": "data/tasks/seed_stage2_strict55_batch_prepared",
+    "selection_source": "data/tasks/seed_stage2_strict55/strict55_seed_list.csv"
+  },
+  "frozen": {
+    "config_json": "artifacts/strict55_candidate/data/tasks/seed_stage2_strict55/seed_stage2_strict55_stable_config.json",
+    "batch_dir": "artifacts/strict55_candidate/data/tasks/seed_stage2_strict55_batch_prepared",
+    "stage2_best_groups_csv": "artifacts/strict55_candidate/data/tasks/seed_stage2_strict55_batch_prepared/stage2_best_groups.csv",
+    "group_definitions_dir": "artifacts/strict55_candidate/data/group_definitions_all",
+    "group_definition_file_count": 884
+  },
+  "vendor": {
+    "model_dir": "artifacts/vendor/local_timesfm_model",
+    "timesfm_src_dir": "artifacts/vendor/timesfm-master/src"
+  },
+  "runtime_contract": {
+    "required_outputs": [
+      "top_candidates.csv",
+      "all_group_predictions.csv",
+      "summary.json"
+    ],
+    "additional_outputs": [
+      "failed_symbols.csv",
+      "group_run_summary.csv",
+      "run.log",
+      "runtime_config.json",
+      "artifact_runtime_manifest.json"
+    ]
+  }
+}
