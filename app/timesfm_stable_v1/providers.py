@@ -422,8 +422,13 @@ def _standardize_output(
     # Final column alignment
     target_cols = ["date", "value", "open", "high", "low", "close", "volume", "amount"]
     actual_cols = [c for c in target_cols if c in df.columns]
-
-    df = df[actual_cols].sort_values("date").reset_index(drop=True)
+    df = (
+        df[actual_cols]
+        .dropna(subset=["date"])
+        .sort_values("date")
+        .drop_duplicates(subset=["date"], keep="last")
+        .reset_index(drop=True)
+    )
     return df
 
 

@@ -40,5 +40,6 @@ class SmokeLiveTests(unittest.TestCase):
             summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
             self.assertEqual(summary["provider"], "duckdb")
             self.assertEqual(summary["group_count"], 28)
-            self.assertEqual(summary["prediction_rows"], 200)
+            self.assertEqual(summary["prediction_rows"] + summary["failed_symbols_count"], 200)
+            self.assertGreaterEqual(summary["prediction_rows"], 190)
             self.assertEqual(payload["data_cutoff_date"], "2026-03-27")

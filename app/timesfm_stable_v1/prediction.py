@@ -186,6 +186,20 @@ def predict_group(
                     history_cache[cache_key] = df
             if df.empty:
                 raise ValueError("empty_history")
+            df = df.copy()
+            val_raw = pd.to_numeric(df["value"], errors="coerce")
+            if len(val_raw) < context_len:
+                raise ValueError(f"insufficient_history:{len(val_raw)}<{context_len}")
+            recent_raw = val_raw.iloc[-context_len:]
+            bad_ratio = float((recent_raw.isna() | (recent_raw <= 0)).mean())
+            if bad_ratio > 0.20:
+                raise ValueError(f"corrupted_nonpositive_prices:ratio={bad_ratio:.2f}")
+            if pd.isna(val_raw.iloc[-1]) or float(val_raw.iloc[-1]) <= 0:
+                raise ValueError("corrupted_last_price_nonpositive")
+            for _col in ("value", "open", "high", "low", "close"):
+                if _col in df.columns:
+                    df.loc[pd.to_numeric(df[_col], errors="coerce") <= 0, _col] = float("nan")
+            df = df.ffill().bfill()
 
             if price_history_out is not None and norm_sym not in price_history_out:
                 dates_str = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
@@ -204,6 +218,8 @@ def predict_group(
                 ohlcv_ctx = ohlcv[-context_len:] if len(ohlcv) > context_len else ohlcv
 
             last_price = float(series[-1])
+            if last_price <= 0:
+                raise ValueError("nonpositive_last_price")
             prev_price = float(series[-2]) if len(series) >= 2 else last_price
             last_pct_chg = (last_price - prev_price) / prev_price * 100.0 if prev_price > 0 else 0.0
             last_volume = float(df["volume"].iloc[-1]) if "volume" in df.columns and pd.notna(df["volume"].iloc[-1]) else None
@@ -386,10 +402,10 @@ def run_prediction(
         group_df["adapter_path"] = str(entry.adapter_path)
         group_df["adapter_context_len"] = entry.adapter_context_len
         group_df["live_context_len"] = context_len
-        group_df["group_rank"] = range(1, len(group_df) + 1)
         group_df["start_date"] = start_date
         group_df["requested_end_date"] = cfg.end or ""
         group_df = group_df.sort_values("expected_return", ascending=False).reset_index(drop=True)
+        group_df["group_rank"] = range(1, len(group_df) + 1)
         if groups_dir is not None:
             group_df.to_csv(groups_dir / f"{entry.best_group}.csv", index=False)
         group_frames.append(group_df)
