@@ -156,28 +156,51 @@ def _load_index_series_from_akshare(index_symbol: str, end: str | None) -> pd.Se
 
 
 def compute_index_ma20_signal(
-    index_symbol: str = "sh000001",
+    index_symbol: str = "sh000906",
     provider: str = "akshare",
     index_duckdb: str | None = None,
     end: str | None = None,
     window: int = 20,
     min_periods: int = 10,
 ) -> dict[str, Any]:
-    """Compute broad index (default sh000001) close vs MA20 with graceful fallback."""
+    """Compute broad index (default sh000906 CSI 800) close vs MA20 with DuckDB/AkShare/EastMoney fallback."""
     series = pd.Series(dtype=float)
     source = ""
     error = ""
     try:
-        if provider == "duckdb" and index_duckdb:
-            series = _load_index_series_from_duckdb(index_duckdb, index_symbol, end)
-            if not series.empty:
-                source = "duckdb"
-        if series.empty and provider == "akshare":
-            series = _load_index_series_from_akshare(index_symbol, end)
-            if not series.empty:
-                source = "akshare"
+        from .providers import load_index_history  # noqa: PLC0415
+
+        idx_start = None
+        if end:
+            idx_start = (pd.Timestamp(end) - pd.Timedelta(days=max(int(window) * 5, 120))).strftime("%Y-%m-%d")
+        idx_df = load_index_history(
+            index_symbol,
+            provider,
+            index_duckdb=index_duckdb,
+            start=idx_start,
+            end=end,
+        )
+        if idx_df is not None and not idx_df.empty:
+            idx_df = idx_df.copy()
+            idx_df["date"] = pd.to_datetime(idx_df["date"]).dt.normalize()
+            idx_df = idx_df.dropna(subset=["date", "close"]).drop_duplicates("date", keep="last").sort_values("date")
+            series = idx_df.set_index("date")["close"].astype(float)
+            source = provider
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
+
+    if series.empty:
+        try:
+            if provider == "duckdb" and index_duckdb:
+                series = _load_index_series_from_duckdb(index_duckdb, index_symbol, end)
+                if not series.empty:
+                    source = "duckdb"
+            if series.empty and provider == "akshare":
+                series = _load_index_series_from_akshare(index_symbol, end)
+                if not series.empty:
+                    source = "akshare"
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
 
     if len(series) < min_periods:
         return {
@@ -209,35 +232,61 @@ def compute_index_ma20_signal(
     }
 
 
+def _index_display_name(symbol: str) -> str:
+    s = str(symbol or "").lower()
+    if s.endswith("000906"):
+        return f"中证800 (`{symbol}`)"
+    if s.endswith("000001"):
+        return f"上证指数 (`{symbol}`)"
+    if s.endswith("000300"):
+        return f"沪深300 (`{symbol}`)"
+    if s.endswith("000905"):
+        return f"中证500 (`{symbol}`)"
+    return f"基准指数 (`{symbol}`)"
+
+
 def build_regime_advisory(pool_sig: dict[str, Any], index_sig: dict[str, Any]) -> dict[str, Any]:
-    """Combine pool equal-weight MA20 and index MA20 into an actionable traffic-light recommendation."""
+    """Combine pool equal-weight MA20 and broad index MA20 into Blend50_50 (100% / 50% / 0%) guidance."""
     p_st = str(pool_sig.get("status", "UNKNOWN")).upper()
     i_st = str(index_sig.get("status", "UNKNOWN")).upper()
+    idx_sym = str(index_sig.get("symbol", "sh000906"))
 
     if p_st == "GREEN" and i_st == "GREEN":
         light = "GREEN"
-        action_hint = "绿灯（正常持仓）：本池等权与上证指数均站上 20 日均线，可按策略正常建仓/换仓。"
+        target_exposure = 1.0
+        action_hint = f"绿灯（建议 100% 目标仓位）：本池等权与 {idx_sym} 均站上 20 日均线，可按策略正常建仓/换仓。"
+    elif p_st == "GREEN" and i_st == "RED":
+        light = "GREEN_CAUTIOUS"
+        target_exposure = 0.5
+        action_hint = f"黄绿灯（建议 50% 半仓）：本池等权站上 20 日均线，但 {idx_sym} 仍在均线下方，建议半仓控制回撤。"
     elif p_st == "GREEN":
         light = "GREEN_CAUTIOUS"
-        action_hint = "绿灯偏谨慎（正常或半仓）：本池等权强于 20 日均线，可按策略执行；上证指数未同步走强，注意控制单票仓位。"
+        target_exposure = 1.0
+        action_hint = "绿灯（本池达标）：本池等权站上 20 日均线（宽基指数数据缺失），可按策略执行并注意控制单票仓位。"
     elif p_st == "RED" and i_st == "GREEN":
         light = "YELLOW"
-        action_hint = "黄灯（轻仓观望）：上证站上 20 日均线，但本股票池整体仍在 20 日均线下方，建议轻仓或暂缓加仓。"
+        target_exposure = 0.5
+        action_hint = f"黄灯（建议 50% 半仓/谨慎）：{idx_sym} 站上 20 日均线，但本股票池整体仍在 20 日均线下方，建议半仓或轻仓观望。"
     elif p_st == "RED":
         light = "RED"
-        action_hint = "红灯（建议空仓/极轻仓避险）：本股票池跌破 20 日均线，系统性回撤风险偏高，建议优先降仓/空仓，暂缓补买。"
+        target_exposure = 0.0
+        action_hint = "红灯（建议 0% 空仓避险）：本股票池与大盘均跌破 20 日均线，系统性回撤风险偏高，建议空仓观望、暂缓补买。"
     elif i_st == "GREEN":
         light = "GREEN_CAUTIOUS"
-        action_hint = "绿灯偏谨慎：上证站上 20 日均线（本池均线样本不足），可谨慎按策略执行。"
+        target_exposure = 0.5
+        action_hint = f"绿灯偏谨慎（建议半仓）：{idx_sym} 站上 20 日均线（本池均线样本不足），可轻仓执行。"
     elif i_st == "RED":
         light = "RED"
-        action_hint = "红灯（建议观望）：上证跌破 20 日均线（本池均线样本不足），建议空仓或轻仓观望。"
+        target_exposure = 0.0
+        action_hint = f"红灯（建议空仓观望）：{idx_sym} 跌破 20 日均线（本池均线样本不足），建议空仓避险。"
     else:
         light = "UNKNOWN"
+        target_exposure = 0.5
         action_hint = "灰灯（均线数据不足）：未能计算出完整 MA20 信号，请结合大盘走势自行判断仓位。"
 
     return {
         "light": light,
+        "target_exposure": target_exposure,
         "action_hint": action_hint,
         "pool_ma20": pool_sig,
         "index_ma20": index_sig,
@@ -449,17 +498,21 @@ def render_daily_report_md(
     regime: dict[str, Any],
     rebalance_plan: dict[str, Any],
     top_candidates: pd.DataFrame,
+    *,
+    portfolio_summary: dict[str, Any] | None = None,
+    target_weights: pd.DataFrame | None = None,
+    rebalance_orders: pd.DataFrame | None = None,
 ) -> str:
-    """Render concise, human-readable daily live report (daily_report.md)."""
+    """Render concise, human-readable daily live report (daily_report.md) without conflicting signals."""
     pool_sig = regime.get("pool_ma20", {})
     idx_sig = regime.get("index_ma20", {})
 
     lines: list[str] = [
         f"# 每日实盘操作简报 ({summary.get('data_cutoff_date', '')})",
         "",
-        f"- 运行批次：`{summary.get('run_name', '')}` | 数据源：`{summary.get('provider', '')}` | 覆盖标的：`{summary.get('unique_symbols', 0)}` 只 | 停牌/滞后：`{summary.get('stale_symbols_count', 0)}` 行",
+        f"- 运行批次：`{summary.get('run_name', '')}` | 版本：`{summary.get('stable_version', '')}` | 数据源：`{summary.get('provider', '')}` | 覆盖标的：`{summary.get('unique_symbols', 0)}` 只 | 停牌/滞后：`{summary.get('stale_symbols_count', 0)}` 行",
         "",
-        "## 一、仓位红绿灯（MA20 择时建议）",
+        "## 一、仓位红绿灯（Blend 50/50 MA20 择时建议）",
         "",
         f"> **{regime.get('action_hint', '')}**",
         "",
@@ -477,46 +530,96 @@ def render_daily_report_md(
     i_diff = "-" if idx_sig.get("diff_pct") is None else f"{idx_sig['diff_pct']:+.2f}%"
     i_cl = "-" if idx_sig.get("close") is None else f"{idx_sig['close']:.2f}"
     i_ma = "-" if idx_sig.get("ma20") is None else f"{idx_sig['ma20']:.2f}"
+    idx_label = _index_display_name(str(idx_sig.get("symbol", "sh000906")))
     lines.append(
-        f"| 上证指数 (`{idx_sig.get('symbol', 'sh000001')}`) | **{idx_sig.get('status', 'UNKNOWN')}** | {idx_sig.get('as_of_date', '-')} | {i_cl} | {i_ma} | {i_diff} |"
+        f"| {idx_label} | **{idx_sig.get('status', 'UNKNOWN')}** | {idx_sig.get('as_of_date', '-')} | {i_cl} | {i_ma} | {i_diff} |"
     )
     lines.append("")
 
-    buy_k = rebalance_plan["buy_k"]
-    hold_rk = rebalance_plan["hold_rank"]
-    mpg = rebalance_plan["max_per_group"]
-    lines.extend(
-        [
-            f"## 二、持仓缓冲调仓清单（{buy_k}买{hold_rk}卖 · 风控过滤 · 每组限 {mpg} 只）",
-            "",
-        ]
-    )
-    if rebalance_plan.get("regime_override_warning"):
-        lines.extend([f"> ⚠️ **{rebalance_plan['regime_override_warning']}**", ""])
-
-    if rebalance_plan["current_holdings_count"] == 0:
-        lines.append("未传入当前持仓文件（`--holdings-file`），以下为**空仓建仓推荐 Top 10 清单**：")
-        lines.append("")
-        lines.extend(_md_table(rebalance_plan["buy"], "暂无满足条件的可交易候选。"))
-    else:
-        lines.append(
-            f"当前持仓 **{rebalance_plan['current_holdings_count']}** 只 → "
-            f"继续持有 **{len(rebalance_plan['keep'])}** 只 / 建议卖出 **{len(rebalance_plan['sell'])}** 只 / 建议补买 **{len(rebalance_plan['buy'])}** 只"
+    if portfolio_summary is not None:
+        exp_pct = float(portfolio_summary.get("target_exposure", 0.0)) * 100.0
+        cash_pct = float(portfolio_summary.get("cash_weight", 0.0)) * 100.0
+        turn_pct = float(portfolio_summary.get("est_one_way_turnover", 0.0)) * 100.0
+        lines.extend(
+            [
+                f"## 二、低换手分批调仓指令（T={portfolio_summary.get('rebalance_period', 20)} 份滚动 · 目标仓位 {exp_pct:.0f}% / 现金 {cash_pct:.0f}%）",
+                "",
+                f"- 当前步数：`step={portfolio_summary.get('step', 0)}`（轮换槽位 `{portfolio_summary.get('active_slot', 0)}`） | 目标持仓：`{portfolio_summary.get('n_target_holdings', 0)}` 只 | 买入：`{portfolio_summary.get('n_buy_orders', 0)}` 笔 | 卖出：`{portfolio_summary.get('n_sell_orders', 0)}` 笔 | 预估单边换手：`{turn_pct:.2f}%`",
+                "",
+            ]
         )
-        lines.append("")
-        lines.append("### 1. 建议卖出（跌出前 30 名）")
-        lines.append("")
-        lines.extend(_md_table(rebalance_plan["sell"], "无需要卖出的持仓。"))
-        lines.append("### 2. 继续持有（保留在缓冲前 30 名内）")
-        lines.append("")
-        lines.extend(_md_table(rebalance_plan["keep"], "无继续持有的仓位。"))
-        lines.append("### 3. 建议补买（次日开盘补齐目标仓位）")
-        lines.append("")
-        lines.extend(_md_table(rebalance_plan["buy"], "仓位已满，无需补买。"))
+        if rebalance_orders is not None and not rebalance_orders.empty:
+            active_orders = rebalance_orders[rebalance_orders["action"].isin(["SELL", "BUY"])]
+            if active_orders.empty:
+                lines.extend(["今日无买卖变动（全部维持原仓位）。", ""])
+            else:
+                lines.extend(
+                    [
+                        "### 今日买卖变动（按先卖后买排序）",
+                        "",
+                        "| 操作 | 股票代码 | 所属组 | 原权重 | 目标权重 | 变动权重 |",
+                        "| :---: | :--- | :--- | :---: | :---: | :---: |",
+                    ]
+                )
+                for _, row in active_orders.iterrows():
+                    lines.append(
+                        f"| **{row['action']}** | `{row['symbol']}` | {row.get('best_group', '-') or '-'} | "
+                        f"{float(row['prev_weight'])*100:.2f}% | {float(row['target_weight'])*100:.2f}% | {float(row['delta_weight'])*100:+.2f}% |"
+                    )
+                lines.append("")
+        if target_weights is not None and not target_weights.empty:
+            lines.extend(
+                [
+                    "### 调仓后目标持仓（按目标权重前 25 只）",
+                    "",
+                    "| 股票代码 | 所属组 | 目标权重 | 占份数 | 最新价 | 预测涨幅(%) |",
+                    "| :--- | :--- | :---: | :---: | :---: | :---: |",
+                ]
+            )
+            for _, row in target_weights.head(25).iterrows():
+                lp = "-" if pd.isna(row.get("last_price")) else f"{float(row['last_price']):.2f}"
+                er = "-" if pd.isna(row.get("expected_return")) else f"{float(row['expected_return']):+.2f}%"
+                lines.append(
+                    f"| `{row['symbol']}` | {row.get('best_group', '-') or '-'} | "
+                    f"{float(row['target_weight'])*100:.2f}% | {int(row.get('tranche_count', 0))} | {lp} | {er} |"
+                )
+            lines.append("")
+    else:
+        buy_k = rebalance_plan["buy_k"]
+        hold_rk = rebalance_plan["hold_rank"]
+        mpg = rebalance_plan["max_per_group"]
+        lines.extend(
+            [
+                f"## 二、持仓缓冲调仓清单（{buy_k}买{hold_rk}卖 · 风控过滤 · 每组限 {mpg} 只）",
+                "",
+            ]
+        )
+        if rebalance_plan.get("regime_override_warning"):
+            lines.extend([f"> ⚠️ **{rebalance_plan['regime_override_warning']}**", ""])
 
-    if rebalance_plan["target_portfolio"]:
-        codes_str = ", ".join(f"`{c}`" for c in rebalance_plan["target_portfolio"])
-        lines.extend([f"**调仓后目标持仓（{len(rebalance_plan['target_portfolio'])} 只）**：{codes_str}", ""])
+        if rebalance_plan["current_holdings_count"] == 0:
+            lines.append("未传入当前持仓文件（`--holdings-file`），以下为**空仓建仓推荐 Top 10 清单**：")
+            lines.append("")
+            lines.extend(_md_table(rebalance_plan["buy"], "暂无满足条件的可交易候选。"))
+        else:
+            lines.append(
+                f"当前持仓 **{rebalance_plan['current_holdings_count']}** 只 → "
+                f"继续持有 **{len(rebalance_plan['keep'])}** 只 / 建议卖出 **{len(rebalance_plan['sell'])}** 只 / 建议补买 **{len(rebalance_plan['buy'])}** 只"
+            )
+            lines.append("")
+            lines.append(f"### 1. 建议卖出（跌出前 {hold_rk} 名）")
+            lines.append("")
+            lines.extend(_md_table(rebalance_plan["sell"], "无需要卖出的持仓。"))
+            lines.append(f"### 2. 继续持有（保留在缓冲前 {hold_rk} 名内）")
+            lines.append("")
+            lines.extend(_md_table(rebalance_plan["keep"], "无继续持有的仓位。"))
+            lines.append("### 3. 建议补买（次日开盘补齐目标仓位）")
+            lines.append("")
+            lines.extend(_md_table(rebalance_plan["buy"], "仓位已满，无需补买。"))
+
+        if rebalance_plan["target_portfolio"]:
+            codes_str = ", ".join(f"`{c}`" for c in rebalance_plan["target_portfolio"])
+            lines.extend([f"**调仓后目标持仓（{len(rebalance_plan['target_portfolio'])} 只）**：{codes_str}", ""])
 
     lines.extend(["## 三、原始 Top 候选全览（兼容原有输出）", ""])
     if top_candidates is not None and not top_candidates.empty:

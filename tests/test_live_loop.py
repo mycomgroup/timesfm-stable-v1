@@ -325,3 +325,43 @@ class LiveLoopTests(unittest.TestCase):
         self.assertIn("建议卖出", md)
         self.assertIn("`000003`", md)
 
+    def test_board_aware_limit_up_and_portfolio_report_consistency(self) -> None:
+        from timesfm_stable_v1.advisory import render_daily_report_md
+        from timesfm_stable_v1.portfolio import compute_equal_weight_series
+
+        # 300xxx up +11% is NOT limit-up (20% board); 300xxx up +19.8% IS limit-up; 600xxx up +10% IS limit-up
+        df = pd.DataFrame(
+            [
+                {"symbol": "300001", "best_group": "g1", "final_score": 0.9, "expected_return": 2.0, "last_history_date": "2026-04-20", "last_volume": 1000.0, "last_pct_chg": 11.2, "is_one_word_bar": False},
+                {"symbol": "300002", "best_group": "g1", "final_score": 0.8, "expected_return": 2.0, "last_history_date": "2026-04-20", "last_volume": 1000.0, "last_pct_chg": 19.9, "is_one_word_bar": True},
+                {"symbol": "600001", "best_group": "g2", "final_score": 0.7, "expected_return": 2.0, "last_history_date": "2026-04-20", "last_volume": 1000.0, "last_pct_chg": 10.0, "is_one_word_bar": False},
+                {"symbol": "688001", "best_group": "g2", "final_score": 0.6, "expected_return": 1.0, "last_history_date": "2026-04-20", "last_volume": 1000.0, "last_pct_chg": -19.8, "is_one_word_bar": True},
+            ]
+        )
+        tagged = tag_risk_flags(df, data_cutoff_date="2026-04-20")
+        self.assertTrue(bool(tagged.loc[0, "tradable"]))
+        self.assertEqual(tagged.loc[1, "risk_flags"], "one_word_limit_up")
+        self.assertEqual(tagged.loc[2, "risk_flags"], "limit_up")
+        self.assertEqual(tagged.loc[3, "risk_flags"], "one_word_limit_down")
+
+        # portfolio.compute_equal_weight_series ignores zero/negative prices safely
+        dates = pd.bdate_range("2026-04-01", periods=10).strftime("%Y-%m-%d").tolist()
+        ew = compute_equal_weight_series({"000001": pd.Series([0.0, -2.0] + [10.0 + i for i in range(8)], index=dates)})
+        self.assertFalse(ew.empty)
+        self.assertTrue(bool(ew["close"].notna().all()))
+
+        # Portfolio-mode daily_report renders tranche orders instead of conflicting 10-buy-30-sell
+        md_port = render_daily_report_md(
+            summary={"run_name": "w_run", "stable_version": "weekly-lowturn", "data_cutoff_date": "2026-04-20", "provider": "duckdb", "unique_symbols": 187, "stale_symbols_count": 0},
+            regime={"light": "GREEN", "action_hint": "绿灯", "pool_ma20": {"status": "GREEN"}, "index_ma20": {"symbol": "sh000906", "status": "GREEN"}},
+            rebalance_plan={"buy_k": 10, "hold_rank": 30, "max_per_group": 2, "current_holdings_count": 0, "keep": [], "sell": [], "buy": [], "target_portfolio": []},
+            top_candidates=tagged,
+            portfolio_summary={"rebalance_period": 20, "target_exposure": 1.0, "cash_weight": 0.0, "est_one_way_turnover": 0.05, "step": 1, "active_slot": 1, "n_target_holdings": 20, "n_buy_orders": 1, "n_sell_orders": 1},
+            target_weights=pd.DataFrame([{"symbol": "300001", "best_group": "g1", "target_weight": 0.05, "tranche_count": 1, "last_price": 10.0, "expected_return": 2.0}]),
+            rebalance_orders=pd.DataFrame([{"action": "BUY", "symbol": "300001", "best_group": "g1", "prev_weight": 0.0, "target_weight": 0.05, "delta_weight": 0.05}]),
+        )
+        self.assertIn("低换手分批调仓指令", md_port)
+        self.assertIn("中证800", md_port)
+        self.assertNotIn("10买30卖", md_port)
+
+

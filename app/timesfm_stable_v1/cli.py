@@ -266,6 +266,8 @@ def run_live(args: argparse.Namespace) -> int:
 
     portfolio_summary: dict[str, Any] | None = None
     timing_payload: dict[str, Any] | None = None
+    target_df = None
+    order_df = None
     if cfg.portfolio_enabled:
         ew_df = compute_equal_weight_series(price_history_out or {})
         index_df = None
@@ -316,13 +318,15 @@ def run_live(args: argparse.Namespace) -> int:
             portfolio_summary["est_one_way_turnover"],
         )
 
-    pool_sig = compute_pool_ma20_signal(price_history_out, window=cfg.ma20_window)
+    effective_index_symbol = cfg.timing_index_symbol if cfg.portfolio_enabled else cfg.regime_index
+    effective_ma_window = cfg.timing_ma_window if cfg.portfolio_enabled else cfg.ma20_window
+    pool_sig = compute_pool_ma20_signal(price_history_out, window=effective_ma_window)
     index_sig = compute_index_ma20_signal(
-        index_symbol=cfg.regime_index,
+        index_symbol=effective_index_symbol,
         provider=cfg.provider,
         index_duckdb=cfg.index_duckdb,
         end=cfg.end or data_cutoff_date,
-        window=cfg.ma20_window,
+        window=effective_ma_window,
     )
     regime = build_regime_advisory(pool_sig, index_sig)
     rebalance_plan = build_rebalance_plan(
@@ -416,7 +420,15 @@ def run_live(args: argparse.Namespace) -> int:
         summary["timing"] = timing_payload
     write_json(run_dir / "summary.json", summary)
 
-    report_md = render_daily_report_md(summary, regime, rebalance_plan, top_candidates)
+    report_md = render_daily_report_md(
+        summary,
+        regime,
+        rebalance_plan,
+        top_candidates,
+        portfolio_summary=portfolio_summary,
+        target_weights=target_df,
+        rebalance_orders=order_df,
+    )
     report_path = run_dir / "daily_report.md"
     report_path.write_text(report_md, encoding="utf-8")
 

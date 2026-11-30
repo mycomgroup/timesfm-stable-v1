@@ -70,11 +70,11 @@ echo "==========================================================================
 echo " Side-by-Side Live Run Summary"
 echo "================================================================================"
 "${PYTHON_BIN}" - <<'PY'
-import json
+import json, os
 from pathlib import Path
 import pandas as pd
 
-root = Path.cwd()
+root = Path(os.environ.get("STABLE_V1_ROOT") or Path.cwd())
 tracks = [
     ("legacy_final28_h1", root / "latest"),
     ("legacy_strict55_h1", root / "latest_strict55_candidate"),

@@ -7,6 +7,16 @@ import pandas as pd
 from .scoring import select_top_candidates
 
 
+def _board_limit_thresholds(symbol: str, default_limit_up: float = 9.8) -> tuple[float, float]:
+    """Return (limit_up_pct, one_word_pct) based on A-share board rules (10% main, 20% 300/301/688, 30% BSE)."""
+    digits = "".join(ch for ch in str(symbol) if ch.isdigit()).zfill(6)
+    if digits.startswith(("300", "301", "688")):
+        return 19.5, 19.0
+    if digits.startswith(("8", "4", "92")):
+        return 29.5, 29.0
+    return float(default_limit_up), min(float(default_limit_up), 9.5)
+
+
 def tag_risk_flags(
     df: pd.DataFrame,
     data_cutoff_date: str | None = None,
@@ -39,12 +49,16 @@ def tag_risk_flags(
 
         last_pct = getattr(row, "last_pct_chg", None)
         is_one_word = bool(getattr(row, "is_one_word_bar", False))
+        sym = getattr(row, "symbol", "")
+        lim_up, one_word_lim = _board_limit_thresholds(str(sym), default_limit_up=limit_up_pct)
         if last_pct is not None and pd.notna(last_pct):
             pct_val = float(last_pct)
-            if is_one_word and pct_val >= 9.5:
+            if is_one_word and pct_val >= one_word_lim:
                 flags.append("one_word_limit_up")
-            elif pct_val >= limit_up_pct:
+            elif pct_val >= lim_up:
                 flags.append("limit_up")
+            elif is_one_word and pct_val <= -one_word_lim:
+                flags.append("one_word_limit_down")
 
         flags_str = ",".join(flags)
         flags_list.append(flags_str)

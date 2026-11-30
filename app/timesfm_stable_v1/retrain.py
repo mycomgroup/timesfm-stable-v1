@@ -180,7 +180,8 @@ def _load_symbol_frames(
             return sym, None
 
     frames = {}
-    workers = 1 if provider == "duckdb" else max(1, min(max_workers, len(symbols)))
+    # duckdb is not thread-safe; akshare Sina uses py_mini_racer V8 which aborts under multithreading
+    workers = 1 if provider in {"duckdb", "akshare"} else max(1, min(max_workers, len(symbols)))
     if workers == 1:
         for sym in symbols:
             s, df = _fetch_one(sym)

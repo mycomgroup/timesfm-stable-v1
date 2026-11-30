@@ -61,10 +61,12 @@ def compute_equal_weight_series(price_history_by_symbol: dict[str, pd.Series]) -
     for sym, series in price_history_by_symbol.items():
         if series is None or len(series) < 2:
             continue
-        s = series.dropna().sort_index()
+        s = pd.to_numeric(series, errors="coerce").dropna().astype(float)
+        s = s[s > 0.0]
+        s = s[~s.index.duplicated(keep="last")].sort_index().tail(250)
         if len(s) < 2:
             continue
-        r = s.pct_change().clip(-0.22, 0.22).dropna()
+        r = s.pct_change().replace([np.inf, -np.inf], np.nan).clip(-0.22, 0.22).dropna()
         if not r.empty:
             ret_frames.append(r.rename(sym))
 

@@ -49,7 +49,7 @@ class ProductionConfig:
     default_buffer_hold_rank: int = 30
     default_buffer_max_per_group: int = 2
     default_ma20_window: int = 20
-    default_regime_index: str = "sh000001"
+    default_regime_index: str = "sh000906"
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,7 @@ class RuntimeConfig:
     buffer_hold_rank: int = 30
     buffer_max_per_group: int = 2
     ma20_window: int = 20
-    regime_index: str = "sh000001"
+    regime_index: str = "sh000906"
 
 
 def get_project_root() -> Path:
@@ -185,7 +185,7 @@ def load_production_config(project_root: Path | None = None, config_path: Path |
         default_buffer_hold_rank=int(defaults.get("buffer_hold_rank", 30) or 30),
         default_buffer_max_per_group=int(defaults.get("buffer_max_per_group", 2) or 2),
         default_ma20_window=int(defaults.get("ma20_window", 20) or 20),
-        default_regime_index=str(defaults.get("regime_index", "sh000001") or "sh000001"),
+        default_regime_index=str(defaults.get("regime_index", "sh000906") or "sh000906"),
     )
 
 
