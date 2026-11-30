@@ -364,4 +364,21 @@ class LiveLoopTests(unittest.TestCase):
         self.assertIn("中证800", md_port)
         self.assertNotIn("10买30卖", md_port)
 
+        # Held suspended stock with negative expected_return must stay locked KEEP (not out_of_universe),
+        # and <5 RMB stock must NOT be bought
+        from timesfm_stable_v1.advisory import build_rebalance_plan
+
+        neg_df = pd.DataFrame(
+            [
+                {"symbol": "600608", "best_group": "g1", "final_score": 0.99, "expected_return": 5.0, "last_price": 2.0, "last_history_date": "2026-04-20", "last_volume": 1000.0, "last_pct_chg": 1.0, "is_one_word_bar": False},
+                {"symbol": "000001", "best_group": "g2", "final_score": 0.90, "expected_return": 2.0, "last_price": 10.0, "last_history_date": "2026-04-20", "last_volume": 1000.0, "last_pct_chg": 1.0, "is_one_word_bar": False},
+                {"symbol": "000002", "best_group": "g3", "final_score": 0.20, "expected_return": -1.5, "last_price": 12.0, "last_history_date": "2026-04-10", "last_volume": 0.0, "last_pct_chg": 0.0, "is_one_word_bar": False},
+            ]
+        )
+        neg_tagged = tag_risk_flags(neg_df, data_cutoff_date="2026-04-20")
+        plan2 = build_rebalance_plan(neg_tagged, holdings=["000002"], buy_k=2, hold_rank=2, max_per_group=2, min_price=5.0)
+        self.assertEqual([x["symbol"] for x in plan2["keep"]], ["000002"])
+        self.assertEqual([x["symbol"] for x in plan2["buy"]], ["000001"])
+
+
 

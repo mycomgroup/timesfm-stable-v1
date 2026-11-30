@@ -337,8 +337,9 @@ def build_rebalance_plan(
     hold_rank: int = 30,
     max_per_group: int = 2,
     regime: dict[str, Any] | None = None,
+    min_price: float | None = 5.0,
 ) -> dict[str, Any]:
-    """Build buffered rebalance plan (default: buy Top 10 tradable with max 2/group, sell if rank > 30)."""
+    """Build buffered rebalance plan (default: buy Top 10 tradable >= min_price with max 2/group, sell if rank > 30)."""
     norm_holdings: list[str] = []
     seen_h: set[str] = set()
     for sym in holdings or []:
@@ -352,6 +353,7 @@ def build_rebalance_plan(
             "buy_k": int(buy_k),
             "hold_rank": int(hold_rank),
             "max_per_group": int(max_per_group),
+            "min_price": min_price,
             "current_holdings_count": len(norm_holdings),
             "keep": [],
             "sell": [],
@@ -360,7 +362,13 @@ def build_rebalance_plan(
             "regime_override_warning": "",
         }
 
-    ranked_all = select_top_candidates(all_predictions, len(all_predictions)).copy()
+    # Rank FULL universe (do NOT drop expected_return <= 0, otherwise held/suspended stocks appear out_of_universe)
+    sort_cols = [
+        c for c in ["final_score", "expected_return", "trade_score", "recent20_avg_ret"] if c in all_predictions.columns
+    ]
+    ranked_all = all_predictions.copy()
+    if sort_cols:
+        ranked_all = ranked_all.sort_values(by=sort_cols, ascending=[False] * len(sort_cols))
     ranked_all["symbol"] = ranked_all["symbol"].map(_normalize_code)
     ranked_all = ranked_all.drop_duplicates(subset=["symbol"], keep="first").reset_index(drop=True)
     ranked_all["global_rank"] = range(1, len(ranked_all) + 1)
@@ -370,8 +378,11 @@ def build_rebalance_plan(
     if "risk_flags" not in ranked_all.columns:
         ranked_all["risk_flags"] = ""
 
-    # Assign tradable_rank among tradable rows (consistent with backtest buffer check)
-    tradable_df = ranked_all[ranked_all["tradable"] == True].copy().reset_index(drop=True)  # noqa: E712
+    # Assign tradable_rank among tradable rows (excluding < min_price for new buys, while preserving held lookup)
+    tradable_mask = ranked_all["tradable"] == True  # noqa: E712
+    if min_price is not None and "last_price" in ranked_all.columns:
+        tradable_mask = tradable_mask & (pd.to_numeric(ranked_all["last_price"], errors="coerce").fillna(0.0) >= float(min_price))
+    tradable_df = ranked_all[tradable_mask].copy().reset_index(drop=True)
     tradable_df["tradable_rank"] = range(1, len(tradable_df) + 1)
     tradable_rank_map = dict(zip(tradable_df["symbol"], tradable_df["tradable_rank"]))
 
