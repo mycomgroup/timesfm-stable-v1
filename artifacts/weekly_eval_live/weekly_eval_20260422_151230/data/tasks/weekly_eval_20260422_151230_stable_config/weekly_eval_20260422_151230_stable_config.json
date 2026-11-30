@@ -1,12 +1,12 @@
 {
   "name": "weekly_eval_20260422_151230",
   "description": "Live-ready artifacts generated from weekly_eval_20260422_151230.",
-  "source_batch": "/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/stable-v1/artifacts/weekly_eval_runs/weekly_eval_20260422_151230",
+  "source_batch": "artifacts/weekly_eval_runs/weekly_eval_20260422_151230",
   "generated_at": "2026-04-24T23:37:14",
   "historical_windows": [
     30
   ],
-  "source_group_definitions_dir": "/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/data/group_definitions_all42",
+  "source_group_definitions_dir": "data/group_definitions_all42",
   "seeds": [
     {
       "seed": 96,

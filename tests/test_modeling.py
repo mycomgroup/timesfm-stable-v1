@@ -132,3 +132,183 @@ class ModelingTests(unittest.TestCase):
         )
         self.assertEqual(w_low.target_mode, TARGET_MODE_RETURN)
         self.assertTrue(np.allclose(w_low.coef, w_high.coef, atol=1e-5))
+
+    def test_horizon_mismatch_raises_value_error(self) -> None:
+        weights_h5 = AdapterWeights(
+            coef=np.array([1.5], dtype=np.float32),
+            mean=np.array([], dtype=np.float32),
+            scale=np.array([], dtype=np.float32),
+            feature_names=[],
+            context_len=3,
+            horizon_len=5,
+            stock_code=None,
+            target_mode=TARGET_MODE_PRICE_DELTA,
+            base_mode=BASE_MODE_TIMESFM,
+        )
+        model_h5 = AdvancedStockModel(base_model=_FakeBaseModel(), adapter=LinearAdapter(weights_h5))
+        ctx = np.array([98.0, 99.0, 100.0], dtype=np.float32)
+
+        with self.assertRaisesRegex(ValueError, "horizon"):
+            model_h5.forecast(inputs=[ctx], horizon=1)
+
+        weights_h1 = AdapterWeights(
+            coef=np.array([1.5], dtype=np.float32),
+            mean=np.array([], dtype=np.float32),
+            scale=np.array([], dtype=np.float32),
+            feature_names=[],
+            context_len=3,
+            horizon_len=1,
+            stock_code=None,
+            target_mode=TARGET_MODE_PRICE_DELTA,
+            base_mode=BASE_MODE_TIMESFM,
+        )
+        model_h1 = AdvancedStockModel(base_model=_FakeBaseModel(), adapter=LinearAdapter(weights_h1))
+        with self.assertRaisesRegex(ValueError, "horizon"):
+            model_h1.forecast(inputs=[ctx], horizon=5)
+
+        with self.assertRaisesRegex(ValueError, "正整数"):
+            model_h1.forecast(inputs=[ctx], horizon=0)
+
+    def test_horizon5_last_observed_mode_writes_index_4(self) -> None:
+        weights = AdapterWeights(
+            coef=np.array([3.5], dtype=np.float32),
+            mean=np.array([], dtype=np.float32),
+            scale=np.array([], dtype=np.float32),
+            feature_names=[],
+            context_len=3,
+            horizon_len=5,
+            stock_code=None,
+            target_mode=TARGET_MODE_PRICE_DELTA,
+            base_mode=BASE_MODE_LAST_OBSERVED,
+        )
+        model = AdvancedStockModel(base_model=_FakeBaseModel(), adapter=LinearAdapter(weights))
+        pts, qts = model.forecast(inputs=[np.array([98.0, 99.0, 100.0], dtype=np.float32)], horizon=5)
+
+        # 第 1 步保持裸 TimesFM 105.0，第 5 步为 last_observed(100.0) + 3.5 = 103.5
+        self.assertAlmostEqual(float(pts[0, 0]), 105.0)
+        self.assertAlmostEqual(float(pts[0, 4]), 103.5)
+        self.assertTrue(np.allclose(qts[0, 4], np.array([102.5, 103.5, 104.5], dtype=np.float32)))
+
+    def test_weekly_eval_live_adapters_all_have_horizon5_and_timesfm_base_mode(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        weekly_dir = root / "artifacts" / "weekly_eval_live" / "weekly_eval_20260422_151230"
+        adapters = sorted(weekly_dir.rglob("adapter.pth"))
+        if not adapters:
+            self.skipTest("no weekly_eval_20260422_151230 adapters found")
+        self.assertEqual(len(adapters), 42)
+        for adapter_path in adapters:
+            weights = load_adapter(str(adapter_path))
+            self.assertEqual(int(weights.horizon_len), 5)
+            self.assertEqual(weights.base_mode, BASE_MODE_TIMESFM)
+            self.assertEqual(weights.target_mode, TARGET_MODE_PRICE_DELTA)
+
+    def test_predict_group_uses_adapted_horizon_step_for_h1_h5_and_rejects_mismatch(self) -> None:
+        import types
+        from unittest import mock
+        import pandas as pd
+        from timesfm_stable_v1.prediction import Stage2SeedEntry, predict_group
+
+        dates = pd.date_range("2026-01-01", periods=10, freq="B")
+        closes = np.linspace(91.0, 100.0, 10, dtype=np.float32)
+        mock_df = pd.DataFrame(
+            {
+                "date": dates,
+                "value": closes,
+                "open": closes,
+                "high": closes * 1.01,
+                "low": closes * 0.99,
+                "close": closes,
+                "volume": np.full(10, 1000.0, dtype=np.float32),
+            }
+        )
+        entry = Stage2SeedEntry(
+            seed="000001",
+            source_group="",
+            best_group="seed_000001_v1",
+            trade_score=1.0,
+            recent20_avg_ret=1.0,
+            recent60_avg_ret=1.0,
+            cum_ret=10.0,
+            hitrate=60.0,
+            adapter_path=Path("dummy.pth"),
+            adapter_context_len=5,
+        )
+
+        def _make_cfg(horizon: int):
+            return types.SimpleNamespace(
+                provider="duckdb",
+                end="2026-01-15",
+                market_duckdb="dummy.duckdb",
+                index_duckdb="dummy_idx.duckdb",
+                group_definitions_dir=Path("."),
+                akshare_adjust="qfq",
+                horizon=horizon,
+            )
+
+        with (
+            mock.patch("timesfm_stable_v1.prediction.get_stock_universe", return_value=["000001"]),
+            mock.patch("timesfm_stable_v1.prediction.load_historical_data", return_value=mock_df),
+        ):
+            # horizon=5, base_mode=timesfm: 裸 TimesFM index=4 是 109.0，加残差 +2.5 应得 111.5
+            w_h5_tfm = AdapterWeights(
+                coef=np.array([2.5], dtype=np.float32),
+                mean=np.array([], dtype=np.float32),
+                scale=np.array([], dtype=np.float32),
+                feature_names=[],
+                context_len=5,
+                horizon_len=5,
+                target_mode=TARGET_MODE_PRICE_DELTA,
+                base_mode=BASE_MODE_TIMESFM,
+            )
+            m_h5_tfm = AdvancedStockModel(base_model=_FakeBaseModel(), adapter=LinearAdapter(w_h5_tfm))
+            ok_df, fail_df = predict_group(m_h5_tfm, entry, _make_cfg(5), context_len=5, start_date="2026-01-01")
+            self.assertTrue(fail_df.empty)
+            self.assertAlmostEqual(float(ok_df.iloc[0]["predicted_price"]), 111.5)
+
+            # horizon=5, base_mode=last_observed: last_observed(100.0) + 3.0 = 103.0（绝不是裸 TimesFM 的 109.0）
+            w_h5_last = AdapterWeights(
+                coef=np.array([3.0], dtype=np.float32),
+                mean=np.array([], dtype=np.float32),
+                scale=np.array([], dtype=np.float32),
+                feature_names=[],
+                context_len=5,
+                horizon_len=5,
+                target_mode=TARGET_MODE_PRICE_DELTA,
+                base_mode=BASE_MODE_LAST_OBSERVED,
+            )
+            m_h5_last = AdvancedStockModel(base_model=_FakeBaseModel(), adapter=LinearAdapter(w_h5_last))
+            ok_df, fail_df = predict_group(m_h5_last, entry, _make_cfg(5), context_len=5, start_date="2026-01-01")
+            self.assertTrue(fail_df.empty)
+            self.assertAlmostEqual(float(ok_df.iloc[0]["predicted_price"]), 103.0)
+
+            # horizon=1 遇到 horizon_len=5 适配器：应捕获 ValueError 进入 failed_df
+            ok_df, fail_df = predict_group(m_h5_tfm, entry, _make_cfg(1), context_len=5, start_date="2026-01-01")
+            self.assertTrue(ok_df.empty)
+            self.assertEqual(len(fail_df), 1)
+            self.assertEqual(fail_df.iloc[0]["reason"], "ValueError")
+
+    def test_forecast_is_safe_when_base_model_mutates_inputs_in_place(self) -> None:
+        class _MutatingBatchBaseModel(_FakeBaseModel):
+            def forecast(self, horizon: int, inputs: list[np.ndarray], **kwargs):
+                pts, qts = super().forecast(horizon=horizon, inputs=inputs, **kwargs)
+                # 模拟 TimesFM 在 per_core_batch_size > 1 时对 inputs 原地 padding
+                inputs += [np.zeros(3, dtype=np.float32)] * 7
+                return pts, qts
+
+        weights = AdapterWeights(
+            coef=np.array([2.0], dtype=np.float32),
+            mean=np.array([], dtype=np.float32),
+            scale=np.array([], dtype=np.float32),
+            feature_names=[],
+            context_len=3,
+            horizon_len=5,
+            target_mode=TARGET_MODE_PRICE_DELTA,
+            base_mode=BASE_MODE_TIMESFM,
+        )
+        model = AdvancedStockModel(base_model=_MutatingBatchBaseModel(), adapter=LinearAdapter(weights))
+        user_inputs = [np.array([98.0, 99.0, 100.0], dtype=np.float32)]
+        pts, _ = model.forecast(inputs=user_inputs, horizon=5)
+        self.assertEqual(len(user_inputs), 1)
+        self.assertAlmostEqual(float(pts[0, 4]), 111.0)
+
+

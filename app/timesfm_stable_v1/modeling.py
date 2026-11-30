@@ -109,8 +109,12 @@ class AdvancedStockModel:
         if not self.base_model:
             raise RuntimeError("基础 TimesFM 模型未加载。")
 
-        # 1. 基础预测
-        pts, qts = self.base_model.forecast(horizon=horizon, inputs=inputs, **kwargs)
+        horizon = int(horizon)
+        if horizon <= 0:
+            raise ValueError(f"horizon 必须为正整数，当前为 {horizon}。")
+
+        # 1. 基础预测（传浅拷贝，防止 TimesFM 在 batch_size > 1 时原地 padding 修改 inputs 列表）
+        pts, qts = self.base_model.forecast(horizon=horizon, inputs=list(inputs), **kwargs)
         
         # 2. 如果没有适配器，直接返回基础预测
         if not self.adapter:
@@ -120,7 +124,18 @@ class AdvancedStockModel:
         #    - base：训练时的基准价（TimesFM 在 horizon 步的预测 或 最后观测价）
         #    - 输出：目标为收益率时乘以最后观测价还原为“元”
         #    只修改 horizon 对应的那一步（pts[:, horizon-1]），与回测/实盘读取的位置一致。
-        step = int(horizon) - 1
+        adapter_horizon = getattr(self.adapter.weights, "horizon_len", None)
+        if adapter_horizon is not None and int(adapter_horizon) > 0 and int(adapter_horizon) != horizon:
+            raise ValueError(
+                f"推理 horizon ({horizon}) 与适配器训练 horizon_len ({adapter_horizon}) 不匹配，"
+                f"请确认加载了对应周期的适配器权重。"
+            )
+
+        step = horizon - 1
+        if step >= pts.shape[1]:
+            raise ValueError(
+                f"基础模型输出步数 ({pts.shape[1]}) 小于目标 horizon ({horizon})。"
+            )
         adjusted_pts = pts.copy()
         adjusted_qts = qts.copy()
         expected_dim = len(self.adapter.weights.coef) - 1  # coef 含截距项

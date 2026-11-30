@@ -75,12 +75,35 @@ def build_stage2_rows(optimal_df: pd.DataFrame) -> list[dict[str, Any]]:
     return rows
 
 
+def to_portable_path(path: Path, *base_dirs: Path) -> str:
+    """Return a POSIX relative path under the first matching base directory."""
+    resolved = path.resolve()
+    for base in base_dirs:
+        try:
+            return resolved.relative_to(base.resolve()).as_posix()
+        except ValueError:
+            continue
+    return resolved.as_posix()
+
+
+def resolve_input_path(raw: str, *search_roots: Path) -> Path:
+    path = Path(raw).expanduser()
+    if path.is_absolute():
+        return path.resolve()
+    for root in search_roots:
+        candidate = (root / path).resolve()
+        if candidate.exists():
+            return candidate
+    return (search_roots[0] / path).resolve()
+
+
 def build_config_yaml(
     config_path: Path,
     run_name: str,
     config_json_path: Path,
     batch_dir: Path,
     group_definitions_dir: Path,
+    stable_root: Path,
 ) -> None:
     payload = {
         "app": {
@@ -104,10 +127,10 @@ def build_config_yaml(
             "write_group_outputs": True,
         },
         "artifacts": {
-            "manifest": str(config_path.parent / "manifest.json"),
-            "config_json": str(config_json_path),
-            "batch_dir": str(batch_dir),
-            "group_definitions_dir": str(group_definitions_dir),
+            "manifest": to_portable_path(config_path.parent / "manifest.json", stable_root),
+            "config_json": to_portable_path(config_json_path, stable_root),
+            "batch_dir": to_portable_path(batch_dir, stable_root),
+            "group_definitions_dir": to_portable_path(group_definitions_dir, stable_root),
             "model_dir": "artifacts/vendor/local_timesfm_model",
             "timesfm_src_dir": "artifacts/vendor/timesfm-master/src",
         },
@@ -125,13 +148,14 @@ def main() -> int:
     )
     parser.add_argument(
         "--output-root",
-        default="stable-v1/artifacts/weekly_eval_live",
-        help="target root for generated live artifacts",
+        default="artifacts/weekly_eval_live",
+        help="target root for generated live artifacts (relative to stable-v1 root)",
     )
     args = parser.parse_args()
 
-    repo_root = Path(__file__).resolve().parents[2]
-    weekly_eval_dir = (repo_root / args.weekly_eval_dir).resolve() if not Path(args.weekly_eval_dir).is_absolute() else Path(args.weekly_eval_dir).resolve()
+    stable_root = Path(__file__).resolve().parents[1]
+    workspace_root = stable_root.parent
+    weekly_eval_dir = resolve_input_path(args.weekly_eval_dir, stable_root, workspace_root)
     if not weekly_eval_dir.exists():
         raise FileNotFoundError(f"weekly eval dir not found: {weekly_eval_dir}")
 
@@ -142,12 +166,18 @@ def main() -> int:
     if not runtime_config_path.exists():
         raise FileNotFoundError(f"missing runtime_config.json: {runtime_config_path}")
 
-    group_definitions_dir = (repo_root / args.group_definitions_dir).resolve() if not Path(args.group_definitions_dir).is_absolute() else Path(args.group_definitions_dir).resolve()
+    group_definitions_dir = resolve_input_path(args.group_definitions_dir, stable_root, workspace_root)
     if not group_definitions_dir.exists():
         raise FileNotFoundError(f"group definitions dir not found: {group_definitions_dir}")
 
     run_name = weekly_eval_dir.name
-    target_root = (repo_root / args.output_root / run_name).resolve() if not Path(args.output_root).is_absolute() else (Path(args.output_root).resolve() / run_name)
+    raw_output_root = Path(args.output_root).expanduser()
+    if raw_output_root.is_absolute():
+        target_root = (raw_output_root.resolve() / run_name)
+    elif raw_output_root.parts and raw_output_root.parts[0] == "stable-v1":
+        target_root = (workspace_root / raw_output_root / run_name).resolve()
+    else:
+        target_root = (stable_root / raw_output_root / run_name).resolve()
     if target_root.exists():
         shutil.rmtree(target_root)
 
@@ -177,10 +207,10 @@ def main() -> int:
             {
                 "name": run_name,
                 "description": f"Live-ready artifacts generated from {run_name}.",
-                "source_batch": str(weekly_eval_dir),
+                "source_batch": to_portable_path(weekly_eval_dir, stable_root, workspace_root),
                 "generated_at": datetime.now().isoformat(timespec="seconds"),
                 "historical_windows": runtime_config.get("historical_windows", []),
-                "source_group_definitions_dir": str(group_definitions_dir),
+                "source_group_definitions_dir": to_portable_path(group_definitions_dir, stable_root, workspace_root),
                 "seeds": seed_rows,
             },
             ensure_ascii=False,
@@ -209,7 +239,7 @@ def main() -> int:
             summary_payload = {
                 "seed": seed,
                 "best_group": group_name,
-                "source_dir": str(source_dir),
+                "source_dir": to_portable_path(source_dir, stable_root, workspace_root),
                 "metrics": metrics,
             }
             (summary_dir / "best_seed_group.json").write_text(
@@ -225,13 +255,13 @@ def main() -> int:
         "selection": {
             "name": run_name,
             "description": "Weekly eval outputs repackaged for stable-v1 live prediction.",
-            "source_batch": str(weekly_eval_dir),
+            "source_batch": to_portable_path(weekly_eval_dir, stable_root, workspace_root),
         },
         "frozen": {
-            "config_json": str(config_json_path),
-            "batch_dir": str(batch_dir),
-            "stage2_best_groups_csv": str(batch_dir / "stage2_best_groups.csv"),
-            "group_definitions_dir": str(groups_copy_dir),
+            "config_json": to_portable_path(config_json_path, stable_root),
+            "batch_dir": to_portable_path(batch_dir, stable_root),
+            "stage2_best_groups_csv": to_portable_path(batch_dir / "stage2_best_groups.csv", stable_root),
+            "group_definitions_dir": to_portable_path(groups_copy_dir, stable_root),
             "group_definition_file_count": len(list(groups_copy_dir.glob("*.json"))),
         },
         "vendor": {
@@ -248,17 +278,18 @@ def main() -> int:
         config_json_path=config_json_path,
         batch_dir=batch_dir,
         group_definitions_dir=groups_copy_dir,
+        stable_root=stable_root,
     )
 
     print(
         json.dumps(
             {
-                "weekly_eval_dir": str(weekly_eval_dir),
-                "artifact_root": str(target_root),
-                "config_yaml": str(config_yaml_path),
-                "config_json": str(config_json_path),
-                "batch_dir": str(batch_dir),
-                "group_definitions_dir": str(groups_copy_dir),
+                "weekly_eval_dir": to_portable_path(weekly_eval_dir, stable_root, workspace_root),
+                "artifact_root": to_portable_path(target_root, stable_root),
+                "config_yaml": to_portable_path(config_yaml_path, stable_root),
+                "config_json": to_portable_path(config_json_path, stable_root),
+                "batch_dir": to_portable_path(batch_dir, stable_root),
+                "group_definitions_dir": to_portable_path(groups_copy_dir, stable_root),
             },
             ensure_ascii=False,
         )
