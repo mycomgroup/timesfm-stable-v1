@@ -116,15 +116,18 @@ class AdvancedStockModel:
         if not self.adapter:
             return pts, qts
 
-        # 3. 应用适配器输出。
-        # 冻结的 adapter 是按“未来价格 - 最后观测价格”训练的，
-        # 不是按“未来价格 - TimesFM 预测”训练的，所以这里必须和训练语义对齐。
+        # 3. 应用适配器修正（训练/推理语义由 adapter 的 base_mode / target_mode 决定）。
+        #    - base：训练时的基准价（TimesFM 在 horizon 步的预测 或 最后观测价）
+        #    - 输出：目标为收益率时乘以最后观测价还原为“元”
+        #    只修改 horizon 对应的那一步（pts[:, horizon-1]），与回测/实盘读取的位置一致。
+        step = int(horizon) - 1
         adjusted_pts = pts.copy()
         adjusted_qts = qts.copy()
         expected_dim = len(self.adapter.weights.coef) - 1  # coef 含截距项
         for i, context in enumerate(inputs):
             last_observed = float(context[-1])
-            base_val = last_observed
+            timesfm_point = float(pts[i, step])
+            base_val = self.adapter.base_value(timesfm_point, last_observed)
             ohlcv_context = ohlcv_inputs[i] if ohlcv_inputs and len(ohlcv_inputs) > i else None
             # 从适配器中读取训练时使用的特征集
             feature_names = self.adapter.weights.feature_names
@@ -136,13 +139,11 @@ class AdvancedStockModel:
                     f" feature_names={feature_names}"
                 )
 
-            # adapter 输出是相对最后观测价的价格增量，先还原成价格，
-            # 再用同样的平移量同步移动 TimesFM 分位数带宽。
-            delta_from_last = float(self.adapter.apply(features.reshape(1, -1))[0])
-            adapted_point = last_observed + delta_from_last
-            quantile_shift = adapted_point - float(pts[i, 0])
-            adjusted_pts[i, 0] = adapted_point
-            adjusted_qts[i, :, :] += quantile_shift
+            adapted_point = self.adapter.adjust_point(features, timesfm_point, last_observed)
+            shift = adapted_point - timesfm_point
+            adjusted_pts[i, step] = adapted_point
+            # 分位数带只平移被修正的那一步，保持与点预测一致
+            adjusted_qts[i, step, :] += shift
 
         return adjusted_pts, adjusted_qts
 

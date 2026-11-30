@@ -28,6 +28,13 @@ FEATURE_SETS = {
     ],
 }
 
+# full_v2: 在 full 基础上剔除常数项与共线项，供新训练使用（旧 adapter 自带 feature_names，不受影响）。
+#   - last_price / close：以最后观测价归一化后恒为 0
+#   - range_ratio / true_range：与 high-low 近乎线性相关（解码旧权重时互相抵消）
+#   - lower_ratio：body_ratio + upper_ratio + lower_ratio ≈ 1（K 线三段占比之和）
+_FULL_V2_DROP = {"last_price", "close", "range_ratio", "true_range", "lower_ratio"}
+FEATURE_SETS["full_v2"] = [name for name in FEATURE_SETS["full"] if name not in _FULL_V2_DROP]
+
 
 def get_feature_names(mode: str) -> List[str]:
     if mode not in FEATURE_SETS:

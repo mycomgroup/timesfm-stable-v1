@@ -13,8 +13,17 @@ from .config import RuntimeConfig
 from .finetuning import LinearAdapter, load_adapter
 from .modeling import AdvancedStockModel, 加载模型
 from .providers import DataRequest, load_historical_data
-from .scoring import score_predictions, select_top_candidates
+from .scoring import compute_trade_score, score_predictions, select_top_candidates
 from .universe import get_stock_universe
+
+
+_TRADE_SCORE_COLS = (
+    "recent20_avg_ret",
+    "recent60_avg_ret",
+    "hitrate",
+    "profit_factor",
+    "max_drawdown",
+)
 
 
 @dataclass
@@ -73,6 +82,9 @@ def load_stage2_entries(cfg: RuntimeConfig) -> list[Stage2SeedEntry]:
     config_df["seed"] = config_df["seed"].map(normalize_seed)
     summary_df = pd.read_csv(cfg.batch_dir / "stage2_best_groups.csv")
     summary_df["seed"] = summary_df["seed"].map(normalize_seed)
+    # 历史冻结产物中的 trade_score 由倒置的 _rank_pct 计算，若原始指标列齐全则按修正公式重算。
+    if all(col in summary_df.columns for col in _TRADE_SCORE_COLS) and len(summary_df) > 0:
+        summary_df["trade_score"] = compute_trade_score(summary_df)
 
     entries: list[Stage2SeedEntry] = []
     for _, row in config_df.iterrows():
