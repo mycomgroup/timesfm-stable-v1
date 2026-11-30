@@ -106,11 +106,17 @@ PYTHON_BIN=/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/.venv/bin/pytho
 - `AKSHARE_ADJUST=qfq`
 - `MODEL_DIR=/abs/path/to/model`
 - `PYTHON_BIN=/abs/path/to/python`
+- `RISK_MODE=tag_only|filter`（默认 `tag_only` 仅标记风险；设为 `filter` 时过滤停牌/涨停）
+- `MAX_PER_GROUP=0`（默认不限组内席位；可设为 `2` 限制每组最多选 2 只）
+- `HOLDINGS_FILE=configs/holdings.txt`（可选，传入当前持仓代码列表，自动生成 10 买 30 卖持仓缓冲调仓清单，格式参考 `configs/holdings.example.txt`）
+- `BUFFER_BUY_K=10` / `BUFFER_HOLD_RANK=30` / `BUFFER_MAX_PER_GROUP=2`
 
 ## 输出约定
 
 每次运行会写入 `stable-v1/runs/<timestamp>/`，固定产出：
 
+- `daily_report.md`（**推荐每天直接看这个**：含本池/上证 MA20 仓位红绿灯、10买30卖调仓清单、Top 候选全览）
+- `rebalance_plan.json`（结构化红绿灯与继续持有/卖出/补买清单）
 - `top_candidates.csv`
 - `all_group_predictions.csv`
 - `summary.json`
@@ -125,43 +131,19 @@ PYTHON_BIN=/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/.venv/bin/pytho
 
 另外，最近一次运行的关键文件会同步复制到 `stable-v1/latest/`，方便线上任务固定读取。
 
-## 周频低换手实盘并轨线（`weekly_lowturn`）
+## 盘后收益复盘
 
-经 5 年全周期（`2022 ~ 2026`）零泄漏滚动重训与 5 维极限抗压验证的新版实盘配置，已与原有日频线完全并轨隔离，互不干扰：
-
-- **主推配置**：`configs/weekly_lowturn_final28.yaml`（`final28`、`horizon=5`、`Top 20`、`pure_signal`、`last_price >= 5.0`、单组上限 `2`、`T=20` 分批轮动、`Blend50_50_MA20` 双基准择时，输出至 `latest_weekly_lowturn_final28/`）
-- **高容量配置**：`configs/weekly_lowturn_strict55.yaml`（`strict55`、`horizon=5`、`Top 30`，其余同上，输出至 `latest_weekly_lowturn_strict55/`）
-
-### 四线同台并轨运行（原有两条日频线 + 新增两条周频低换手线）
+定期回填历史 `runs/` 的真实 `T+horizon` 收益、胜率与扣费后净收益：
 
 ```bash
-# 默认支持 eastmoney / akshare / duckdb 三种数据源
-PROVIDER=eastmoney bash scripts/run_live_all_parallel.sh
-```
-
-单独运行周频低换手线（默认 `final28`，可指定 `UNIVERSE=strict55`）：
-
-```bash
-PROVIDER=eastmoney UNIVERSE=final28 bash scripts/run_live_weekly_lowturn.sh
-```
-
-除原有标准输出文件外，周频低换手线每次运行还会额外产出实盘执行文件：
-- `timing_signal.json`（当日 `Blend50_50_MA20` 择时诊断与目标总仓位 `0% / 50% / 100%`）
-- `target_weights.csv`（明日开盘目标持仓权重，跨 20 份 tranche 聚合）
-- `rebalance_orders.csv`（相对上日持仓的精确 `BUY / SELL / HOLD` 调仓清单与预估换手率）
-
-### 每季度初零泄漏滚动重训（建议每季度首个交易日前执行一次）
-
-```bash
-AS_OF_DATE=2026-11-27 PROVIDER=eastmoney bash scripts/retrain_weekly_lowturn.sh
+bash scripts/eval_live.sh
 ```
 
 ## 测试
 
 ```bash
-source stable-v1/.venv/bin/activate
-export STABLE_V1_ROOT="$(pwd)/stable-v1"
-export PYTHONPATH="$(pwd)/stable-v1/app"
-python -m unittest discover -s stable-v1/tests -p 'test_*.py'
+source .venv/bin/activate
+export STABLE_V1_ROOT="$(pwd)"
+export PYTHONPATH="$(pwd)/app"
+python -m unittest discover -s tests -p 'test_*.py'
 ```
-

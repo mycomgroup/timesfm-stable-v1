@@ -60,6 +60,12 @@ END_DATE="${END_DATE:-}"
 AKSHARE_ADJUST="${AKSHARE_ADJUST:-qfq}"
 MODEL_DIR="${MODEL_DIR:-}"
 OUTPUT_DIR="${OUTPUT_DIR:-}"
+RISK_MODE="${RISK_MODE:-}"
+MAX_PER_GROUP="${MAX_PER_GROUP:-}"
+HOLDINGS_FILE="${HOLDINGS_FILE:-}"
+BUFFER_BUY_K="${BUFFER_BUY_K:-}"
+BUFFER_HOLD_RANK="${BUFFER_HOLD_RANK:-}"
+BUFFER_MAX_PER_GROUP="${BUFFER_MAX_PER_GROUP:-}"
 
 ARGS=(
   -m timesfm_stable_v1.cli
@@ -98,6 +104,24 @@ if [ -n "${MODEL_DIR}" ]; then
 fi
 if [ -n "${OUTPUT_DIR}" ]; then
   ARGS+=(--output-dir "${OUTPUT_DIR}")
+fi
+if [ -n "${RISK_MODE}" ]; then
+  ARGS+=(--risk-mode "${RISK_MODE}")
+fi
+if [ -n "${MAX_PER_GROUP}" ]; then
+  ARGS+=(--max-per-group "${MAX_PER_GROUP}")
+fi
+if [ -n "${HOLDINGS_FILE}" ]; then
+  ARGS+=(--holdings-file "${HOLDINGS_FILE}")
+fi
+if [ -n "${BUFFER_BUY_K}" ]; then
+  ARGS+=(--buffer-buy-k "${BUFFER_BUY_K}")
+fi
+if [ -n "${BUFFER_HOLD_RANK}" ]; then
+  ARGS+=(--buffer-hold-rank "${BUFFER_HOLD_RANK}")
+fi
+if [ -n "${BUFFER_MAX_PER_GROUP}" ]; then
+  ARGS+=(--buffer-max-per-group "${BUFFER_MAX_PER_GROUP}")
 fi
 
 echo "=== Running stable-v1 live prediction (${PROVIDER}) ==="

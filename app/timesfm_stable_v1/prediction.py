@@ -203,12 +203,26 @@ def predict_group(
                 ohlcv = df[ohlcv_cols].to_numpy(dtype="float32")
                 ohlcv_ctx = ohlcv[-context_len:] if len(ohlcv) > context_len else ohlcv
 
+            last_price = float(series[-1])
+            prev_price = float(series[-2]) if len(series) >= 2 else last_price
+            last_pct_chg = (last_price - prev_price) / prev_price * 100.0 if prev_price > 0 else 0.0
+            last_volume = float(df["volume"].iloc[-1]) if "volume" in df.columns and pd.notna(df["volume"].iloc[-1]) else None
+            is_one_word_bar = False
+            if "high" in df.columns and "low" in df.columns:
+                hi_val = df["high"].iloc[-1]
+                lo_val = df["low"].iloc[-1]
+                if pd.notna(hi_val) and pd.notna(lo_val):
+                    is_one_word_bar = abs(float(hi_val) - float(lo_val)) <= 1e-6
+
             prepared.append(
                 {
                     "symbol": norm_sym,
                     "model_input": model_input,
                     "ohlcv_ctx": ohlcv_ctx,
-                    "last_price": float(series[-1]),
+                    "last_price": last_price,
+                    "last_pct_chg": round(last_pct_chg, 4),
+                    "last_volume": last_volume,
+                    "is_one_word_bar": is_one_word_bar,
                     "last_history_ts": pd.to_datetime(df["date"].iloc[-1]),
                     "history_points": int(len(series)),
                     "avg_amount_20d": _estimate_avg_amount_20d(df),
@@ -243,6 +257,9 @@ def predict_group(
                         "last_price": last_price,
                         "predicted_price": pred_price,
                         "expected_return": expected_return,
+                        "last_pct_chg": item["last_pct_chg"],
+                        "last_volume": item["last_volume"],
+                        "is_one_word_bar": item["is_one_word_bar"],
                         "avg_amount_20d": item["avg_amount_20d"],
                         "timestamp": str(last_history_ts),
                         "last_history_date": str(last_history_ts.date()),
@@ -267,6 +284,9 @@ def predict_group(
                             "last_price": last_price,
                             "predicted_price": pred_price,
                             "expected_return": expected_return,
+                            "last_pct_chg": item["last_pct_chg"],
+                            "last_volume": item["last_volume"],
+                            "is_one_word_bar": item["is_one_word_bar"],
                             "avg_amount_20d": item["avg_amount_20d"],
                             "timestamp": str(last_history_ts),
                             "last_history_date": str(last_history_ts.date()),
@@ -394,14 +414,22 @@ def run_prediction(
     if not group_frames:
         raise RuntimeError("没有生成任何有效预测结果")
 
+    from .risk import tag_risk_flags
+
     all_predictions = pd.concat(group_frames, ignore_index=True)
     all_predictions = score_predictions(all_predictions, ranking_mode=cfg.ranking_mode)
+    all_predictions = tag_risk_flags(all_predictions)
     all_predictions = all_predictions.sort_values(
         by=["final_score", "expected_return", "recent20_avg_ret"],
         ascending=[False, False, False],
     ).reset_index(drop=True)
+    selection_source = all_predictions
+    if (cfg.risk_mode or "tag_only").strip().lower() == "filter" and "tradable" in all_predictions.columns:
+        tradable_only = all_predictions[all_predictions["tradable"] == True].copy()  # noqa: E712
+        if not tradable_only.empty:
+            selection_source = tradable_only
     top_candidates = select_top_candidates(
-        all_predictions,
+        selection_source,
         cfg.top_k,
         min_price=cfg.min_price,
         max_per_group=cfg.max_per_group,

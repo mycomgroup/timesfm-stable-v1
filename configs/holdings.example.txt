@@ -1,0 +1,9 @@
+# 当前实盘持仓清单示例（每行写一个 6 位股票代码，# 开头为注释）
+# 用法示例：
+#   HOLDINGS_FILE=configs/holdings.txt ./scripts/run_live.sh
+# 或：
+#   python -m timesfm_stable_v1.cli run-live --holdings-file configs/holdings.txt
+#
+# 000001
+# 600036
+# 300688

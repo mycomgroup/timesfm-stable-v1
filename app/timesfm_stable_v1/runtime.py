@@ -32,6 +32,8 @@ def refresh_latest(run_dir: Path, latest_dir: Path) -> None:
         if child.is_file():
             child.unlink()
     for name in [
+        "daily_report.md",
+        "rebalance_plan.json",
         "top_candidates.csv",
         "all_group_predictions.csv",
         "summary.json",

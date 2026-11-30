@@ -321,27 +321,53 @@ def load_from_akshare(req: DataRequest) -> pd.DataFrame:
     symbol_sina = standardize_symbol(req.symbol, "akshare")
     start = _akshare_date(req.start)
     end = _akshare_date(req.end)
+    adjust = req.akshare_adjust or "qfq"
+    pure_symbol = symbol_sina[-6:]
 
-    # 尝试使用 stock_zh_a_daily (Sina 接口，支持旧代码)
-    try:
-        df = ak.stock_zh_a_daily(
-            symbol=symbol_sina,
-            start_date=start,
-            end_date=end,
-            adjust=req.akshare_adjust or "qfq",
-        )
-    except Exception:
-        # 备选使用比较通用的接口
-        pure_symbol = symbol_sina[-6:]
-        df = ak.stock_zh_a_hist(
-            symbol=pure_symbol,
-            start_date=start or "20000101",
-            end_date=end or pd.Timestamp.today().strftime("%Y%m%d"),
-            adjust=req.akshare_adjust or "qfq",
-            period="daily"
-        )
+    # 兼容 AkShare >=1.20.46 重命名（stock_zh_a_hist_sina / stock_zh_a_hist_em）与旧版接口
+    sina_fn = getattr(ak, "stock_zh_a_hist_sina", None) or getattr(ak, "stock_zh_a_daily", None)
+    em_fn = getattr(ak, "stock_zh_a_hist_em", None) or getattr(ak, "stock_zh_a_hist", None)
+
+    import time as _time  # noqa: PLC0415
+
+    df = pd.DataFrame()
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        if sina_fn is not None:
+            try:
+                kwargs: dict[str, Any] = {"symbol": symbol_sina, "adjust": adjust}
+                if start:
+                    kwargs["start_date"] = start
+                if end:
+                    kwargs["end_date"] = end
+                cand = sina_fn(**kwargs)
+                if cand is not None and not cand.empty:
+                    df = cand
+                    break
+            except Exception as exc:
+                last_exc = exc
+
+        if em_fn is not None:
+            try:
+                cand = em_fn(
+                    symbol=pure_symbol,
+                    start_date=start or "20000101",
+                    end_date=end or pd.Timestamp.today().strftime("%Y%m%d"),
+                    adjust=adjust,
+                    period="daily",
+                )
+                if cand is not None and not cand.empty:
+                    df = cand
+                    break
+            except Exception as exc:
+                last_exc = exc
+
+        if attempt < 2:
+            _time.sleep(0.5 * (attempt + 1))
 
     if df.empty:
+        if last_exc is not None:
+            raise ValueError(f"AkShare 未返回数据: {req.symbol} ({type(last_exc).__name__}: {last_exc})") from last_exc
         raise ValueError(f"AkShare 未返回数据: {req.symbol}")
         
     date_col = "date" if "date" in df.columns else ("日期" if "日期" in df.columns else df.columns[0])
@@ -558,7 +584,8 @@ def load_index_history(
         try:
             import akshare as ak
 
-            df_ak = ak.stock_zh_index_daily(symbol=sym)
+            idx_fn = getattr(ak, "index_zh_daily_sina", None) or getattr(ak, "stock_zh_index_daily", None)
+            df_ak = idx_fn(symbol=sym) if idx_fn is not None else None
             if df_ak is not None and not df_ak.empty:
                 out = pd.DataFrame(
                     {

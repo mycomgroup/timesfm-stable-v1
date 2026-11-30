@@ -43,6 +43,13 @@ class ProductionConfig:
     timing_ma_window: int = 20
     timing_index_symbol: str = "sh000906"
     portfolio_state_path: str | None = None
+    default_risk_mode: str = "tag_only"
+    default_holdings_file: str | None = None
+    default_buffer_buy_k: int = 10
+    default_buffer_hold_rank: int = 30
+    default_buffer_max_per_group: int = 2
+    default_ma20_window: int = 20
+    default_regime_index: str = "sh000001"
 
 
 @dataclass(frozen=True)
@@ -81,6 +88,13 @@ class RuntimeConfig:
     timing_index_symbol: str = "sh000906"
     portfolio_state_path: Path | None = None
     dry_run_state: bool = False
+    risk_mode: str = "tag_only"
+    holdings_file: Path | None = None
+    buffer_buy_k: int = 10
+    buffer_hold_rank: int = 30
+    buffer_max_per_group: int = 2
+    ma20_window: int = 20
+    regime_index: str = "sh000001"
 
 
 def get_project_root() -> Path:
@@ -106,6 +120,7 @@ def _resolve_runtime_data_path(project_root: Path, raw_path: str) -> str:
     candidates = [
         (project_root / path),
         (project_root.parent / path),
+        (project_root.parent / "timesfm-cn-forecast-clean" / path),
     ]
     for candidate in candidates:
         if candidate.exists():
@@ -164,7 +179,23 @@ def load_production_config(project_root: Path | None = None, config_path: Path |
         timing_ma_window=int(portfolio.get("timing_ma_window", 20)),
         timing_index_symbol=str(portfolio.get("timing_index_symbol", "sh000906")),
         portfolio_state_path=str(raw_state_path) if raw_state_path else None,
+        default_risk_mode=str(defaults.get("risk_mode", "tag_only")),
+        default_holdings_file=defaults.get("holdings_file"),
+        default_buffer_buy_k=int(defaults.get("buffer_buy_k", 10) or 10),
+        default_buffer_hold_rank=int(defaults.get("buffer_hold_rank", 30) or 30),
+        default_buffer_max_per_group=int(defaults.get("buffer_max_per_group", 2) or 2),
+        default_ma20_window=int(defaults.get("ma20_window", 20) or 20),
+        default_regime_index=str(defaults.get("regime_index", "sh000001") or "sh000001"),
     )
+
+
+def _resolve_optional_path(project_root: Path, raw_path: str | Path | None) -> Path | None:
+    if not raw_path:
+        return None
+    p = Path(raw_path).expanduser()
+    if p.is_absolute():
+        return p.resolve()
+    return (project_root / p).resolve()
 
 
 def build_runtime_config(args: Any, project_root: Path | None = None, config_path: Path | None = None) -> RuntimeConfig:
@@ -182,6 +213,10 @@ def build_runtime_config(args: Any, project_root: Path | None = None, config_pat
     arg_min_price = getattr(args, "min_price", None)
     arg_max_pg = getattr(args, "max_per_group", None)
     arg_min_amt = getattr(args, "min_avg_amount_20d", None)
+    raw_holdings = getattr(args, "holdings_file", None)
+    raw_buf_buy_k = getattr(args, "buffer_buy_k", None)
+    raw_buf_hold_rank = getattr(args, "buffer_hold_rank", None)
+    raw_buf_mpg = getattr(args, "buffer_max_per_group", None)
 
     return RuntimeConfig(
         project_root=root,
@@ -225,4 +260,11 @@ def build_runtime_config(args: Any, project_root: Path | None = None, config_pat
         timing_index_symbol=str(getattr(args, "timing_index_symbol", None) or prod.timing_index_symbol),
         portfolio_state_path=state_path,
         dry_run_state=bool(getattr(args, "dry_run_state", False)),
+        risk_mode=str(getattr(args, "risk_mode", None) or prod.default_risk_mode),
+        holdings_file=_resolve_optional_path(root, raw_holdings if raw_holdings is not None else prod.default_holdings_file),
+        buffer_buy_k=int(raw_buf_buy_k) if raw_buf_buy_k is not None else prod.default_buffer_buy_k,
+        buffer_hold_rank=int(raw_buf_hold_rank) if raw_buf_hold_rank is not None else prod.default_buffer_hold_rank,
+        buffer_max_per_group=int(raw_buf_mpg) if raw_buf_mpg is not None else prod.default_buffer_max_per_group,
+        ma20_window=prod.default_ma20_window,
+        regime_index=prod.default_regime_index,
     )

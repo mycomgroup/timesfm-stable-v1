@@ -1,0 +1,327 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+
+from timesfm_stable_v1.eval_live import evaluate_live_runs
+from timesfm_stable_v1.risk import select_candidates_with_risk, tag_risk_flags
+from timesfm_stable_v1.universe import clear_dynamic_group_cache, get_stock_universe
+
+
+class LiveLoopTests(unittest.TestCase):
+    def test_universe_dynamic_group_index_cache(self) -> None:
+        clear_dynamic_group_cache()
+        with tempfile.TemporaryDirectory(prefix="stable_v1_uni_") as tmp_dir:
+            gdir = Path(tmp_dir)
+            (gdir / "g1.json").write_text(
+                json.dumps({"groups": [{"name": "seed_000001_v1", "symbols": ["1", "000002"]}]}),
+                encoding="utf-8",
+            )
+            (gdir / "g2.json").write_text(
+                json.dumps({"seed_600519_v1": ["600519", "600000"]}),
+                encoding="utf-8",
+            )
+
+            s1 = get_stock_universe("seed_000001_v1", duckdb_path="/nonexistent.db", group_definitions_dir=str(gdir))
+            s2 = get_stock_universe("seed_600519_v1", duckdb_path="/nonexistent.db", group_definitions_dir=str(gdir))
+            self.assertEqual(s1, ["000001", "000002"])
+            self.assertEqual(s2, ["600519", "600000"])
+        clear_dynamic_group_cache()
+
+    def test_risk_tagging_and_optional_filtering(self) -> None:
+        df = pd.DataFrame(
+            [
+                {
+                    "symbol": "000001",
+                    "best_group": "gA",
+                    "final_score": 0.95,
+                    "expected_return": 3.0,
+                    "trade_score": 1.0,
+                    "recent20_avg_ret": 0.5,
+                    "last_history_date": "2026-04-20",
+                    "last_volume": 10000.0,
+                    "last_pct_chg": 10.0,
+                    "is_one_word_bar": True,
+                },
+                {
+                    "symbol": "000002",
+                    "best_group": "gA",
+                    "final_score": 0.90,
+                    "expected_return": 2.5,
+                    "trade_score": 1.0,
+                    "recent20_avg_ret": 0.4,
+                    "last_history_date": "2026-04-20",
+                    "last_volume": 50000.0,
+                    "last_pct_chg": 2.1,
+                    "is_one_word_bar": False,
+                },
+                {
+                    "symbol": "000003",
+                    "best_group": "gA",
+                    "final_score": 0.85,
+                    "expected_return": 2.0,
+                    "trade_score": 1.0,
+                    "recent20_avg_ret": 0.3,
+                    "last_history_date": "2026-04-20",
+                    "last_volume": 50000.0,
+                    "last_pct_chg": 1.5,
+                    "is_one_word_bar": False,
+                },
+                {
+                    "symbol": "000004",
+                    "best_group": "gB",
+                    "final_score": 0.80,
+                    "expected_return": 1.8,
+                    "trade_score": 1.0,
+                    "recent20_avg_ret": 0.2,
+                    "last_history_date": "2026-04-15",
+                    "last_volume": 0.0,
+                    "last_pct_chg": 0.0,
+                    "is_one_word_bar": False,
+                },
+                {
+                    "symbol": "000005",
+                    "best_group": "gB",
+                    "final_score": 0.75,
+                    "expected_return": 1.5,
+                    "trade_score": 1.0,
+                    "recent20_avg_ret": 0.2,
+                    "last_history_date": "2026-04-20",
+                    "last_volume": 40000.0,
+                    "last_pct_chg": 1.0,
+                    "is_one_word_bar": False,
+                },
+            ]
+        )
+        tagged = tag_risk_flags(df, data_cutoff_date="2026-04-20")
+        self.assertEqual(tagged.loc[0, "risk_flags"], "one_word_limit_up")
+        self.assertFalse(bool(tagged.loc[0, "tradable"]))
+        self.assertEqual(tagged.loc[3, "risk_flags"], "stale_data,zero_volume")
+        self.assertFalse(bool(tagged.loc[3, "tradable"]))
+        self.assertTrue(bool(tagged.loc[1, "tradable"]))
+
+        # tag_only preserves original top order
+        top_tag_only = select_candidates_with_risk(tagged, top_k=2, risk_mode="tag_only")
+        self.assertEqual(top_tag_only["symbol"].tolist(), ["000001", "000002"])
+
+        # filter drops non-tradable and enforces max_per_group=1
+        top_filtered = select_candidates_with_risk(tagged, top_k=2, risk_mode="filter", max_per_group=1)
+        self.assertEqual(top_filtered["symbol"].tolist(), ["000002", "000005"])
+
+    def test_eval_live_backfills_t1_and_t5_from_duckdb(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="stable_v1_eval_") as tmp_dir:
+            root = Path(tmp_dir)
+            db_path = root / "market.duckdb"
+            con = duckdb.connect(str(db_path))
+            con.execute(
+                """
+                CREATE TABLE daily_data (
+                    symbol VARCHAR,
+                    date DATE,
+                    open DOUBLE,
+                    high DOUBLE,
+                    low DOUBLE,
+                    close DOUBLE,
+                    volume DOUBLE,
+                    amount DOUBLE,
+                    adjust VARCHAR
+                )
+                """
+            )
+            dates = pd.bdate_range("2026-04-01", periods=15)
+            rows = []
+            for idx, d in enumerate(dates):
+                # 000001 rises +1% per day, 000002 falls -1% per day
+                c1 = 10.0 * (1.01 ** idx)
+                c2 = 10.0 * (0.99 ** idx)
+                rows.append(("sz000001", d.date(), c1, c1, c1, c1, 10000.0, c1 * 10000.0, "qfq"))
+                rows.append(("sz000002", d.date(), c2, c2, c2, c2, 10000.0, c2 * 10000.0, "qfq"))
+            con.executemany("INSERT INTO daily_data VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            con.close()
+
+            runs_dir = root / "runs"
+            # Run 1: horizon=1 on day 2 (2026-04-03) -> matured
+            run1 = runs_dir / "20260403_180000"
+            run1.mkdir(parents=True)
+            (run1 / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "run_name": "20260403_180000",
+                        "horizon": 1,
+                        "data_cutoff_date": str(dates[2].date()),
+                        "config_json": "seed_stage2_final28_config.json",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            pd.DataFrame(
+                [
+                    {
+                        "symbol": "000001",
+                        "seed": "000001",
+                        "best_group": "seed_000001_v1",
+                        "expected_return": 1.2,
+                        "final_score": 0.9,
+                        "last_history_date": str(dates[2].date()),
+                    },
+                    {
+                        "symbol": "000002",
+                        "seed": "000002",
+                        "best_group": "seed_000002_v1",
+                        "expected_return": 0.8,
+                        "final_score": 0.7,
+                        "last_history_date": str(dates[2].date()),
+                    },
+                ]
+            ).to_csv(run1 / "top_candidates.csv", index=False)
+
+            # Run 2: horizon=5 on day 2 -> matured (exit on day 7)
+            run2 = runs_dir / "20260403_weekly"
+            run2.mkdir(parents=True)
+            (run2 / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "run_name": "20260403_weekly",
+                        "horizon": 5,
+                        "data_cutoff_date": str(dates[2].date()),
+                        "config_json": "weekly_eval_config.json",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            pd.DataFrame(
+                [
+                    {
+                        "symbol": "000001",
+                        "seed": "000001",
+                        "best_group": "seed_000001_v1",
+                        "expected_return": 4.0,
+                        "final_score": 0.95,
+                        "last_history_date": str(dates[2].date()),
+                    }
+                ]
+            ).to_csv(run2 / "top_candidates.csv", index=False)
+
+            detail, by_run, by_seed, summary = evaluate_live_runs(
+                runs_dir=runs_dir,
+                provider="duckdb",
+                market_duckdb=str(db_path),
+                akshare_adjust="qfq",
+                round_trip_cost_pct=0.2,
+            )
+
+            self.assertEqual(summary["runs_scanned"], 2)
+            self.assertEqual(summary["matured_rows"], 3)
+            self.assertEqual(len(by_run), 2)
+            self.assertEqual(len(by_seed), 3)
+
+            r_h1_up = detail[(detail["run_name"] == "20260403_180000") & (detail["symbol"] == "000001")].iloc[0]
+            self.assertAlmostEqual(float(r_h1_up["actual_return"]), 1.0, places=4)
+            self.assertAlmostEqual(float(r_h1_up["net_actual_return"]), 0.8, places=4)
+            self.assertTrue(bool(r_h1_up["hit"]))
+
+            r_h5_up = detail[detail["run_name"] == "20260403_weekly"].iloc[0]
+            expected_h5 = (1.01**5 - 1.0) * 100.0
+            self.assertAlmostEqual(float(r_h5_up["actual_return"]), expected_h5, places=3)
+            self.assertEqual(str(r_h5_up["exit_date"]), str(dates[7].date()))
+
+    def test_advisory_pool_ma20_and_traffic_light(self) -> None:
+        from timesfm_stable_v1.advisory import build_regime_advisory, compute_pool_ma20_signal
+
+        dates = pd.bdate_range("2026-04-01", periods=25)
+        up_hist = {
+            "000001": pd.Series([10.0 * (1.01**i) for i in range(25)], index=dates),
+            "000002": pd.Series([20.0 * (1.005**i) for i in range(25)], index=dates),
+        }
+        sig_up = compute_pool_ma20_signal(up_hist, window=20)
+        self.assertEqual(sig_up["status"], "GREEN")
+        self.assertGreater(sig_up["diff_pct"], 0.0)
+        self.assertEqual(sig_up["symbol_count"], 2)
+
+        down_hist = {
+            "000001": pd.Series([10.0 * (0.99**i) for i in range(25)], index=dates),
+            "000002": pd.Series([20.0 * (0.992**i) for i in range(25)], index=dates),
+        }
+        sig_dn = compute_pool_ma20_signal(down_hist, window=20)
+        self.assertEqual(sig_dn["status"], "RED")
+        self.assertLess(sig_dn["diff_pct"], 0.0)
+
+        reg_green = build_regime_advisory(sig_up, {"status": "GREEN"})
+        self.assertEqual(reg_green["light"], "GREEN")
+        reg_yellow = build_regime_advisory(sig_dn, {"status": "GREEN"})
+        self.assertEqual(reg_yellow["light"], "YELLOW")
+        reg_red = build_regime_advisory(sig_dn, {"status": "RED"})
+        self.assertEqual(reg_red["light"], "RED")
+
+        # Zero / negative qfq prices must not produce Infinity or NaN
+        dirty_hist = {
+            "000001": pd.Series([0.0, -1.5] + [10.0 * (1.005**i) for i in range(23)], index=dates),
+            "000002": pd.Series([20.0 * (1.005**i) for i in range(25)], index=dates),
+        }
+        sig_dirty = compute_pool_ma20_signal(dirty_hist, window=20)
+        self.assertEqual(sig_dirty["status"], "GREEN")
+        self.assertTrue(pd.notna(sig_dirty["nav"]) and pd.notna(sig_dirty["ma20"]))
+
+    def test_advisory_holdings_loader_and_buffered_rebalance(self) -> None:
+        from timesfm_stable_v1.advisory import (
+            build_rebalance_plan,
+            load_holdings_file,
+            render_daily_report_md,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="stable_v1_hold_") as tmp_dir:
+            txt_path = Path(tmp_dir) / "holdings.txt"
+            txt_path.write_text("# my positions\n1\n000004, 000006\n000006\n", encoding="utf-8")
+            loaded_txt = load_holdings_file(txt_path)
+            self.assertEqual(loaded_txt, ["000001", "000004", "000006"])
+
+            csv_path = Path(tmp_dir) / "holdings.csv"
+            csv_path.write_text("symbol,shares\n600519,100\n000001,200\n", encoding="utf-8")
+            loaded_csv = load_holdings_file(csv_path)
+            self.assertEqual(loaded_csv, ["600519", "000001"])
+
+        rows = [
+            # Rank 1: limit-up (non-tradable, must NOT be bought)
+            {"symbol": "000010", "best_group": "gA", "final_score": 0.99, "expected_return": 4.0, "trade_score": 1.0, "recent20_avg_ret": 0.5, "last_price": 10.0, "last_history_date": "2026-04-20", "last_volume": 10000.0, "last_pct_chg": 10.0, "is_one_word_bar": True},
+            # Tradable rank 1 (held -> KEEP, gA count=1)
+            {"symbol": "000001", "best_group": "gA", "final_score": 0.95, "expected_return": 3.0, "trade_score": 1.0, "recent20_avg_ret": 0.4, "last_price": 11.0, "last_history_date": "2026-04-20", "last_volume": 10000.0, "last_pct_chg": 2.0, "is_one_word_bar": False},
+            # Tradable rank 2 (gA -> should NOT be bought when max_per_group=1 because 000001 already occupies gA!)
+            {"symbol": "000002", "best_group": "gA", "final_score": 0.90, "expected_return": 2.5, "trade_score": 1.0, "recent20_avg_ret": 0.4, "last_price": 12.0, "last_history_date": "2026-04-20", "last_volume": 10000.0, "last_pct_chg": 1.5, "is_one_word_bar": False},
+            # Tradable rank 3 (gB -> BUY)
+            {"symbol": "000003", "best_group": "gB", "final_score": 0.85, "expected_return": 2.2, "trade_score": 1.0, "recent20_avg_ret": 0.3, "last_price": 13.0, "last_history_date": "2026-04-20", "last_volume": 10000.0, "last_pct_chg": 1.0, "is_one_word_bar": False},
+            # Suspended (held -> LOCKED KEEP)
+            {"symbol": "000004", "best_group": "gC", "final_score": 0.50, "expected_return": 0.1, "trade_score": 1.0, "recent20_avg_ret": 0.1, "last_price": 14.0, "last_history_date": "2026-04-10", "last_volume": 0.0, "last_pct_chg": 0.0, "is_one_word_bar": False},
+            # Tradable rank 4 (> hold_rank=3, held -> SELL)
+            {"symbol": "000005", "best_group": "gD", "final_score": 0.40, "expected_return": -0.5, "trade_score": 1.0, "recent20_avg_ret": 0.0, "last_price": 15.0, "last_history_date": "2026-04-20", "last_volume": 10000.0, "last_pct_chg": -1.0, "is_one_word_bar": False},
+        ]
+        tagged = tag_risk_flags(pd.DataFrame(rows), data_cutoff_date="2026-04-20")
+        regime = {"light": "RED", "action_hint": "红灯避险", "pool_ma20": {"status": "RED"}, "index_ma20": {"status": "RED"}}
+
+        plan = build_rebalance_plan(
+            tagged,
+            holdings=["000001", "000004", "000005"],
+            buy_k=3,
+            hold_rank=3,
+            max_per_group=1,
+            regime=regime,
+        )
+        self.assertEqual([x["symbol"] for x in plan["keep"]], ["000001", "000004"])
+        self.assertEqual([x["symbol"] for x in plan["sell"]], ["000005"])
+        self.assertEqual([x["symbol"] for x in plan["buy"]], ["000003"])
+        self.assertIn("红灯", plan["regime_override_warning"])
+
+        md = render_daily_report_md(
+            summary={"run_name": "test_run", "data_cutoff_date": "2026-04-20", "provider": "duckdb", "unique_symbols": 6, "stale_symbols_count": 1},
+            regime=regime,
+            rebalance_plan=plan,
+            top_candidates=tagged.head(3),
+        )
+        self.assertIn("仓位红绿灯", md)
+        self.assertIn("建议卖出", md)
+        self.assertIn("`000003`", md)
+

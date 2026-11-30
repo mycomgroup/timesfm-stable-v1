@@ -63,6 +63,11 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--timing-index-symbol", default=None)
     run_parser.add_argument("--portfolio-state", default=None)
     run_parser.add_argument("--dry-run-state", action="store_true", help="compute rebalance orders without overwriting persistent state file")
+    run_parser.add_argument("--risk-mode", choices=["tag_only", "filter"], default=None)
+    run_parser.add_argument("--holdings-file", default=None, help="optional path to current holdings (.txt or .csv) for buffered rebalance plan")
+    run_parser.add_argument("--buffer-buy-k", type=int, default=None, help="target portfolio size for buffered rebalance (default: 10)")
+    run_parser.add_argument("--buffer-hold-rank", type=int, default=None, help="rank threshold to keep existing holdings (default: 30)")
+    run_parser.add_argument("--buffer-max-per-group", type=int, default=None, help="max stocks per group in buffered rebalance (default: 2)")
 
     retrain_parser = subparsers.add_parser(
         "retrain-weekly",
@@ -80,6 +85,15 @@ def build_parser() -> argparse.ArgumentParser:
     retrain_parser.add_argument("--context-length", type=int, default=30)
     retrain_parser.add_argument("--train-days", type=int, default=200)
     retrain_parser.add_argument("--ridge-alpha", type=float, default=0.1)
+
+    eval_parser = subparsers.add_parser("eval-live", help="backfill realized T+horizon returns for historical runs")
+    eval_parser.add_argument("--runs-dir", default=None, help="directory containing historical run folders")
+    eval_parser.add_argument("--provider", choices=["akshare", "duckdb"], default="duckdb")
+    eval_parser.add_argument("--market-duckdb", default=None)
+    eval_parser.add_argument("--akshare-adjust", choices=["", "qfq", "hfq"], default="qfq")
+    eval_parser.add_argument("--profile-filter", default=None, help="optional substring filter on run/config name")
+    eval_parser.add_argument("--round-trip-cost-pct", type=float, default=0.2)
+    eval_parser.add_argument("--out-dir", default=None, help="output directory for live evaluation CSV/JSON reports")
 
     doctor_parser = subparsers.add_parser("doctor", help="validate project health")
     doctor_parser.add_argument("--json", action="store_true")
@@ -154,7 +168,55 @@ def run_retrain_weekly(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_eval_live(args: argparse.Namespace) -> int:
+    from .eval_live import evaluate_live_runs
+
+    config_path = Path(args.config).resolve() if getattr(args, "config", None) else None
+    cfg = build_runtime_config(args, get_project_root(), config_path=config_path)
+    runs_dir = Path(args.runs_dir).expanduser().resolve() if args.runs_dir else cfg.runs_dir
+    out_dir = (
+        Path(args.out_dir).expanduser().resolve()
+        if args.out_dir
+        else (cfg.runs_dir / "live_eval_report").resolve()
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    detail_df, by_run_df, by_seed_df, summary = evaluate_live_runs(
+        runs_dir=runs_dir,
+        provider=args.provider,
+        market_duckdb=cfg.market_duckdb,
+        akshare_adjust=args.akshare_adjust,
+        profile_filter=args.profile_filter,
+        round_trip_cost_pct=args.round_trip_cost_pct,
+    )
+
+    write_csv(detail_df, out_dir / "live_eval_detail.csv")
+    write_csv(by_run_df, out_dir / "live_eval_by_run.csv")
+    write_csv(by_seed_df, out_dir / "live_eval_by_seed.csv")
+    write_json(out_dir / "live_eval_summary.json", summary)
+
+    print(
+        json.dumps(
+            {
+                "out_dir": str(out_dir),
+                "summary": summary,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
 def run_live(args: argparse.Namespace) -> int:
+    from .advisory import (
+        build_rebalance_plan,
+        build_regime_advisory,
+        compute_index_ma20_signal,
+        compute_pool_ma20_signal,
+        load_holdings_file,
+        render_daily_report_md,
+    )
     from .portfolio import (
         compute_equal_weight_series,
         compute_timing_signal,
@@ -171,13 +233,15 @@ def run_live(args: argparse.Namespace) -> int:
     if errors:
         raise RuntimeError("artifact validation failed: " + "; ".join(errors))
 
+    holdings = load_holdings_file(cfg.holdings_file) if cfg.holdings_file else []
+
     timestamp, run_dir, groups_dir = prepare_run_dir(cfg, getattr(args, "output_dir", None))
     log_path = run_dir / "run.log"
     logger = setup_logging("timesfm_stable_v1.live", log_path)
     logger.info("stable-v1 live run started")
     logger.info("output_dir=%s", run_dir)
 
-    price_history_out: dict[str, Any] = {} if cfg.portfolio_enabled else None  # type: ignore[assignment]
+    price_history_out: dict[str, Any] = {}
     all_predictions, top_candidates, group_summary, failed_symbols = run_prediction(
         cfg=cfg,
         logger=logger,
@@ -191,6 +255,14 @@ def run_live(args: argparse.Namespace) -> int:
     write_csv(failed_symbols, run_dir / "failed_symbols.csv")
 
     data_cutoff_date = str(all_predictions["last_history_date"].max())
+    stale_symbols_count = int((all_predictions["last_history_date"].astype(str) < data_cutoff_date).sum())
+    if stale_symbols_count > 0:
+        logger.warning(
+            "data freshness notice: %s/%s rows have last_history_date < %s (possibly suspended or lagged)",
+            stale_symbols_count,
+            len(all_predictions),
+            data_cutoff_date,
+        )
 
     portfolio_summary: dict[str, Any] | None = None
     timing_payload: dict[str, Any] | None = None
@@ -244,6 +316,25 @@ def run_live(args: argparse.Namespace) -> int:
             portfolio_summary["est_one_way_turnover"],
         )
 
+    pool_sig = compute_pool_ma20_signal(price_history_out, window=cfg.ma20_window)
+    index_sig = compute_index_ma20_signal(
+        index_symbol=cfg.regime_index,
+        provider=cfg.provider,
+        index_duckdb=cfg.index_duckdb,
+        end=cfg.end or data_cutoff_date,
+        window=cfg.ma20_window,
+    )
+    regime = build_regime_advisory(pool_sig, index_sig)
+    rebalance_plan = build_rebalance_plan(
+        all_predictions=all_predictions,
+        holdings=holdings,
+        buy_k=cfg.buffer_buy_k,
+        hold_rank=cfg.buffer_hold_rank,
+        max_per_group=cfg.buffer_max_per_group,
+        regime=regime,
+    )
+    write_json(run_dir / "rebalance_plan.json", {"regime": regime, "rebalance_plan": rebalance_plan})
+
     runtime_manifest = build_runtime_manifest(cfg)
     write_json(run_dir / "artifact_runtime_manifest.json", runtime_manifest)
     runtime_config_payload = {
@@ -261,6 +352,11 @@ def run_live(args: argparse.Namespace) -> int:
         "min_price": cfg.min_price,
         "max_per_group": cfg.max_per_group,
         "min_avg_amount_20d": cfg.min_avg_amount_20d,
+        "risk_mode": cfg.risk_mode,
+        "holdings_file": str(cfg.holdings_file) if cfg.holdings_file else None,
+        "buffer_buy_k": cfg.buffer_buy_k,
+        "buffer_hold_rank": cfg.buffer_hold_rank,
+        "buffer_max_per_group": cfg.buffer_max_per_group,
         "portfolio_enabled": cfg.portfolio_enabled,
         "rebalance_period": cfg.rebalance_period,
         "timing_mode": cfg.timing_mode,
@@ -284,17 +380,28 @@ def run_live(args: argparse.Namespace) -> int:
         "horizon": cfg.horizon,
         "top_k": cfg.top_k,
         "ranking_mode": cfg.ranking_mode,
+        "risk_mode": cfg.risk_mode,
         "group_count": int(group_summary[group_summary["run_status"] == "ok"].shape[0]),
         "prediction_rows": int(len(all_predictions)),
         "unique_symbols": int(all_predictions["symbol"].nunique()),
         "positive_prediction_rows": int((all_predictions["expected_return"] > 0).sum()),
         "top_candidates_rows": int(len(top_candidates)),
         "failed_symbols_count": int(len(failed_symbols)),
+        "stale_symbols_count": stale_symbols_count,
         "data_cutoff_date": data_cutoff_date,
         "data_cutoff_date_min": str(all_predictions["last_history_date"].min()),
         "requested_start_date": cfg.start,
         "requested_end_date": cfg.end,
         "akshare_adjust": cfg.akshare_adjust,
+        "regime_signal": regime,
+        "rebalance_summary": {
+            "holdings_file": str(cfg.holdings_file) if cfg.holdings_file else None,
+            "current_holdings_count": rebalance_plan["current_holdings_count"],
+            "keep_count": len(rebalance_plan["keep"]),
+            "sell_count": len(rebalance_plan["sell"]),
+            "buy_count": len(rebalance_plan["buy"]),
+            "target_portfolio": rebalance_plan["target_portfolio"],
+        },
         "model_dir": str(cfg.model_dir),
         "config_json": str(cfg.config_json),
         "batch_dir": str(cfg.batch_dir),
@@ -302,31 +409,45 @@ def run_live(args: argparse.Namespace) -> int:
         "output_dir": str(run_dir),
         "latest_dir": str(cfg.latest_dir),
         "run_log": str(log_path),
-        "git_commit": _try_git_commit(cfg.project_root.parent),
+        "git_commit": _try_git_commit(cfg.project_root) or _try_git_commit(cfg.project_root.parent),
     }
     if portfolio_summary is not None:
         summary["portfolio"] = portfolio_summary
         summary["timing"] = timing_payload
     write_json(run_dir / "summary.json", summary)
 
+    report_md = render_daily_report_md(summary, regime, rebalance_plan, top_candidates)
+    report_path = run_dir / "daily_report.md"
+    report_path.write_text(report_md, encoding="utf-8")
+
     if cfg.refresh_latest:
         refresh_latest(run_dir, cfg.latest_dir)
 
     logger.info(
-        "stable-v1 live run finished rows=%s top=%s failed=%s cutoff=%s",
+        "stable-v1 live run finished rows=%s top=%s failed=%s stale=%s cutoff=%s regime=%s keep=%s sell=%s buy=%s",
         len(all_predictions),
         len(top_candidates),
         len(failed_symbols),
+        stale_symbols_count,
         data_cutoff_date,
+        regime["light"],
+        len(rebalance_plan["keep"]),
+        len(rebalance_plan["sell"]),
+        len(rebalance_plan["buy"]),
     )
     out_payload: dict[str, Any] = {
         "output_dir": str(run_dir),
+        "daily_report": str(report_path.resolve()),
+        "rebalance_plan": str((run_dir / "rebalance_plan.json").resolve()),
         "top_candidates": str((run_dir / "top_candidates.csv").resolve()),
         "all_group_predictions": str((run_dir / "all_group_predictions.csv").resolve()),
         "summary": str((run_dir / "summary.json").resolve()),
         "failed_symbols": str((run_dir / "failed_symbols.csv").resolve()),
         "run_log": str(log_path.resolve()),
         "data_cutoff_date": data_cutoff_date,
+        "stale_symbols_count": stale_symbols_count,
+        "regime_light": regime["light"],
+        "regime_action": regime["action_hint"],
     }
     if portfolio_summary is not None:
         out_payload["timing_signal"] = str((run_dir / "timing_signal.json").resolve())
@@ -347,6 +468,8 @@ def main() -> int:
         return run_live(args)
     if args.command == "retrain-weekly":
         return run_retrain_weekly(args)
+    if args.command == "eval-live":
+        return run_eval_live(args)
     raise ValueError(f"unknown command: {args.command}")
 
 

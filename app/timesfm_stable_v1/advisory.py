@@ -1,0 +1,538 @@
+"""Lightweight daily live advisory: MA20 regime traffic light & buffered rebalance plan (10-buy / 30-sell)."""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from .scoring import select_top_candidates
+
+
+def _normalize_code(raw: Any) -> str:
+    digits = "".join(ch for ch in str(raw) if ch.isdigit())
+    return digits.zfill(6) if digits else ""
+
+
+def compute_pool_ma20_signal(
+    price_histories: dict[str, pd.Series],
+    window: int = 20,
+    min_periods: int = 10,
+) -> dict[str, Any]:
+    """Compute equal-weight pool NAV vs MA20 directly from already-loaded universe close histories."""
+    if not price_histories:
+        return {
+            "status": "UNKNOWN",
+            "as_of_date": "",
+            "nav": None,
+            "ma20": None,
+            "diff_pct": None,
+            "symbol_count": 0,
+            "window": int(window),
+        }
+
+    cleaned: dict[str, pd.Series] = {}
+    tail_rows = max(int(window) * 4, 90)
+    for sym, s in price_histories.items():
+        if s is None or len(s) == 0:
+            continue
+        ser = pd.to_numeric(s, errors="coerce").dropna().astype(float)
+        ser.index = pd.to_datetime(ser.index).normalize()
+        ser = ser[ser > 0.0]
+        ser = ser[~ser.index.duplicated(keep="last")].sort_index().tail(tail_rows)
+        if len(ser) >= 2:
+            cleaned[sym] = ser
+
+    if not cleaned:
+        return {
+            "status": "UNKNOWN",
+            "as_of_date": "",
+            "nav": None,
+            "ma20": None,
+            "diff_pct": None,
+            "symbol_count": 0,
+            "window": int(window),
+        }
+
+    close_df = pd.DataFrame(cleaned).sort_index().ffill()
+    pct_df = close_df.pct_change().replace([np.inf, -np.inf], np.nan)
+    daily_ret = pct_df.mean(axis=1).dropna()
+    if len(daily_ret) < min_periods:
+        return {
+            "status": "UNKNOWN",
+            "as_of_date": str(close_df.index[-1].date()) if len(close_df) else "",
+            "nav": None,
+            "ma20": None,
+            "diff_pct": None,
+            "symbol_count": len(cleaned),
+            "window": int(window),
+        }
+
+    nav = (1.0 + daily_ret).cumprod()
+    ma = nav.rolling(window=window, min_periods=min_periods).mean()
+    latest_nav = float(nav.iloc[-1])
+    latest_ma = float(ma.iloc[-1])
+    if not (np.isfinite(latest_nav) and np.isfinite(latest_ma) and latest_ma > 0.0):
+        return {
+            "status": "UNKNOWN",
+            "as_of_date": str(nav.index[-1].date()),
+            "nav": None,
+            "ma20": None,
+            "diff_pct": None,
+            "symbol_count": len(cleaned),
+            "window": int(window),
+        }
+    diff_pct = (latest_nav / latest_ma - 1.0) * 100.0
+    status = "GREEN" if latest_nav > latest_ma else "RED"
+    return {
+        "status": status,
+        "as_of_date": str(nav.index[-1].date()),
+        "nav": round(latest_nav, 6),
+        "ma20": round(latest_ma, 6),
+        "diff_pct": round(diff_pct, 2),
+        "symbol_count": len(cleaned),
+        "window": int(window),
+    }
+
+
+def _load_index_series_from_duckdb(index_duckdb: str, index_symbol: str, end: str | None) -> pd.Series:
+    path = Path(index_duckdb)
+    if not path.exists():
+        return pd.Series(dtype=float)
+
+    import duckdb  # noqa: PLC0415
+
+    code6 = _normalize_code(index_symbol)
+    candidates = [index_symbol, code6, f"sh{code6}", f"sz{code6}"]
+    con = duckdb.connect(str(path), read_only=True)
+    try:
+        tables = [r[0] for r in con.execute("SHOW TABLES").fetchall()]
+        for tbl in tables:
+            cols = [r[0] for r in con.execute(f"DESCRIBE {tbl}").fetchall()]
+            col_lower = {c.lower(): c for c in cols}
+            if not {"date", "close"}.issubset(col_lower.keys()):
+                continue
+            sym_col = col_lower.get("symbol") or col_lower.get("index_code") or col_lower.get("code")
+            if not sym_col:
+                continue
+            date_col = col_lower["date"]
+            close_col = col_lower["close"]
+            placeholders = ", ".join(["?"] * len(candidates))
+            sql = f"SELECT {date_col} AS date, {close_col} AS close FROM {tbl} WHERE {sym_col} IN ({placeholders})"
+            params: list[Any] = list(candidates)
+            if end:
+                sql += f" AND {date_col} <= ?"
+                params.append(end)
+            sql += f" ORDER BY {date_col}"
+            df = con.execute(sql, params).df()
+            if not df.empty:
+                df["date"] = pd.to_datetime(df["date"]).dt.normalize()
+                df = df.dropna(subset=["date", "close"]).drop_duplicates("date", keep="last").sort_values("date")
+                return df.set_index("date")["close"].astype(float)
+    finally:
+        con.close()
+    return pd.Series(dtype=float)
+
+
+def _load_index_series_from_akshare(index_symbol: str, end: str | None) -> pd.Series:
+    import akshare as ak  # noqa: PLC0415
+
+    fetcher = getattr(ak, "index_zh_daily_sina", None) or getattr(ak, "stock_zh_index_daily", None)
+    if fetcher is None:
+        return pd.Series(dtype=float)
+
+    df = fetcher(symbol=index_symbol)
+    if df is None or df.empty:
+        return pd.Series(dtype=float)
+    df = df.copy()
+    df["date"] = pd.to_datetime(df["date"]).dt.normalize()
+    if end:
+        df = df[df["date"] <= pd.Timestamp(end)]
+    df = df.dropna(subset=["date", "close"]).drop_duplicates("date", keep="last").sort_values("date")
+    return df.set_index("date")["close"].astype(float)
+
+
+def compute_index_ma20_signal(
+    index_symbol: str = "sh000001",
+    provider: str = "akshare",
+    index_duckdb: str | None = None,
+    end: str | None = None,
+    window: int = 20,
+    min_periods: int = 10,
+) -> dict[str, Any]:
+    """Compute broad index (default sh000001) close vs MA20 with graceful fallback."""
+    series = pd.Series(dtype=float)
+    source = ""
+    error = ""
+    try:
+        if provider == "duckdb" and index_duckdb:
+            series = _load_index_series_from_duckdb(index_duckdb, index_symbol, end)
+            if not series.empty:
+                source = "duckdb"
+        if series.empty and provider == "akshare":
+            series = _load_index_series_from_akshare(index_symbol, end)
+            if not series.empty:
+                source = "akshare"
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+
+    if len(series) < min_periods:
+        return {
+            "symbol": index_symbol,
+            "status": "UNKNOWN",
+            "as_of_date": str(series.index[-1].date()) if len(series) else "",
+            "close": round(float(series.iloc[-1]), 2) if len(series) else None,
+            "ma20": None,
+            "diff_pct": None,
+            "window": int(window),
+            "source": source,
+            "error": error,
+        }
+
+    ma = series.rolling(window=window, min_periods=min_periods).mean()
+    latest_close = float(series.iloc[-1])
+    latest_ma = float(ma.iloc[-1])
+    diff_pct = (latest_close / latest_ma - 1.0) * 100.0 if latest_ma > 0 else 0.0
+    return {
+        "symbol": index_symbol,
+        "status": "GREEN" if latest_close > latest_ma else "RED",
+        "as_of_date": str(series.index[-1].date()),
+        "close": round(latest_close, 2),
+        "ma20": round(latest_ma, 2),
+        "diff_pct": round(diff_pct, 2),
+        "window": int(window),
+        "source": source,
+        "error": error,
+    }
+
+
+def build_regime_advisory(pool_sig: dict[str, Any], index_sig: dict[str, Any]) -> dict[str, Any]:
+    """Combine pool equal-weight MA20 and index MA20 into an actionable traffic-light recommendation."""
+    p_st = str(pool_sig.get("status", "UNKNOWN")).upper()
+    i_st = str(index_sig.get("status", "UNKNOWN")).upper()
+
+    if p_st == "GREEN" and i_st == "GREEN":
+        light = "GREEN"
+        action_hint = "绿灯（正常持仓）：本池等权与上证指数均站上 20 日均线，可按策略正常建仓/换仓。"
+    elif p_st == "GREEN":
+        light = "GREEN_CAUTIOUS"
+        action_hint = "绿灯偏谨慎（正常或半仓）：本池等权强于 20 日均线，可按策略执行；上证指数未同步走强，注意控制单票仓位。"
+    elif p_st == "RED" and i_st == "GREEN":
+        light = "YELLOW"
+        action_hint = "黄灯（轻仓观望）：上证站上 20 日均线，但本股票池整体仍在 20 日均线下方，建议轻仓或暂缓加仓。"
+    elif p_st == "RED":
+        light = "RED"
+        action_hint = "红灯（建议空仓/极轻仓避险）：本股票池跌破 20 日均线，系统性回撤风险偏高，建议优先降仓/空仓，暂缓补买。"
+    elif i_st == "GREEN":
+        light = "GREEN_CAUTIOUS"
+        action_hint = "绿灯偏谨慎：上证站上 20 日均线（本池均线样本不足），可谨慎按策略执行。"
+    elif i_st == "RED":
+        light = "RED"
+        action_hint = "红灯（建议观望）：上证跌破 20 日均线（本池均线样本不足），建议空仓或轻仓观望。"
+    else:
+        light = "UNKNOWN"
+        action_hint = "灰灯（均线数据不足）：未能计算出完整 MA20 信号，请结合大盘走势自行判断仓位。"
+
+    return {
+        "light": light,
+        "action_hint": action_hint,
+        "pool_ma20": pool_sig,
+        "index_ma20": index_sig,
+    }
+
+
+def load_holdings_file(path: Path | None) -> list[str]:
+    """Load current held 6-digit stock symbols from a .txt or .csv file."""
+    if path is None:
+        return []
+    file_path = Path(path)
+    if not file_path.exists():
+        raise FileNotFoundError(f"持仓文件不存在: {file_path}")
+
+    symbols: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw_val: Any) -> None:
+        code = _normalize_code(raw_val)
+        if code and code not in seen:
+            seen.add(code)
+            symbols.append(code)
+
+    if file_path.suffix.lower() == ".csv":
+        with file_path.open("r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh)
+            if reader.fieldnames and any(f.strip().lower() in {"symbol", "code", "stock", "stock_code"} for f in reader.fieldnames):
+                col = next(f for f in reader.fieldnames if f.strip().lower() in {"symbol", "code", "stock", "stock_code"})
+                for row in reader:
+                    _add(row.get(col, ""))
+                return symbols
+
+    for raw_line in file_path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        for token in line.replace(";", ",").replace("\t", ",").split(","):
+            tok = token.strip()
+            if tok and any(ch.isdigit() for ch in tok):
+                _add(tok)
+    return symbols
+
+
+def build_rebalance_plan(
+    all_predictions: pd.DataFrame,
+    holdings: list[str] | None = None,
+    buy_k: int = 10,
+    hold_rank: int = 30,
+    max_per_group: int = 2,
+    regime: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build buffered rebalance plan (default: buy Top 10 tradable with max 2/group, sell if rank > 30)."""
+    norm_holdings: list[str] = []
+    seen_h: set[str] = set()
+    for sym in holdings or []:
+        code = _normalize_code(sym)
+        if code and code not in seen_h:
+            seen_h.add(code)
+            norm_holdings.append(code)
+
+    if all_predictions.empty:
+        return {
+            "buy_k": int(buy_k),
+            "hold_rank": int(hold_rank),
+            "max_per_group": int(max_per_group),
+            "current_holdings_count": len(norm_holdings),
+            "keep": [],
+            "sell": [],
+            "buy": [],
+            "target_portfolio": [],
+            "regime_override_warning": "",
+        }
+
+    ranked_all = select_top_candidates(all_predictions, len(all_predictions)).copy()
+    ranked_all["symbol"] = ranked_all["symbol"].map(_normalize_code)
+    ranked_all = ranked_all.drop_duplicates(subset=["symbol"], keep="first").reset_index(drop=True)
+    ranked_all["global_rank"] = range(1, len(ranked_all) + 1)
+
+    if "tradable" not in ranked_all.columns:
+        ranked_all["tradable"] = True
+    if "risk_flags" not in ranked_all.columns:
+        ranked_all["risk_flags"] = ""
+
+    # Assign tradable_rank among tradable rows (consistent with backtest buffer check)
+    tradable_df = ranked_all[ranked_all["tradable"] == True].copy().reset_index(drop=True)  # noqa: E712
+    tradable_df["tradable_rank"] = range(1, len(tradable_df) + 1)
+    tradable_rank_map = dict(zip(tradable_df["symbol"], tradable_df["tradable_rank"]))
+
+    by_symbol = {row["symbol"]: row for _, row in ranked_all.iterrows()}
+
+    def _row_payload(sym: str, row: pd.Series | None, reason: str) -> dict[str, Any]:
+        if row is None:
+            return {
+                "symbol": sym,
+                "best_group": "",
+                "global_rank": None,
+                "tradable_rank": None,
+                "expected_return": None,
+                "final_score": None,
+                "last_price": None,
+                "risk_flags": "out_of_universe",
+                "reason": reason,
+            }
+        return {
+            "symbol": sym,
+            "best_group": str(row.get("best_group", "")),
+            "global_rank": int(row["global_rank"]),
+            "tradable_rank": int(tradable_rank_map[sym]) if sym in tradable_rank_map else None,
+            "expected_return": round(float(row.get("expected_return", 0.0)), 4),
+            "final_score": round(float(row.get("final_score", 0.0)), 6),
+            "last_price": round(float(row.get("last_price", 0.0)), 4),
+            "risk_flags": str(row.get("risk_flags", "")),
+            "reason": reason,
+        }
+
+    keep_items: list[dict[str, Any]] = []
+    sell_items: list[dict[str, Any]] = []
+    kept_symbols: set[str] = set()
+    group_counts: dict[str, int] = {}
+
+    for sym in norm_holdings:
+        row = by_symbol.get(sym)
+        if row is None:
+            sell_items.append(_row_payload(sym, None, "不在当前股票池内，建议卖出"))
+            continue
+
+        flags_set = {f.strip() for f in str(row.get("risk_flags", "")).split(",") if f.strip()}
+        is_suspended = bool(flags_set & {"stale_data", "zero_volume"})
+        t_rank = tradable_rank_map.get(sym)
+        g_rank = int(row["global_rank"])
+
+        if is_suspended:
+            keep_items.append(_row_payload(sym, row, "疑似停牌/无成交量，暂锁定持有待复牌"))
+            kept_symbols.add(sym)
+            grp = str(row.get("best_group", ""))
+            if grp:
+                group_counts[grp] = group_counts.get(grp, 0) + 1
+        elif (t_rank is not None and t_rank <= hold_rank) or (t_rank is None and g_rank <= hold_rank):
+            rank_label = f"可交易第 {t_rank} 名" if t_rank is not None else f"综合第 {g_rank} 名"
+            keep_items.append(_row_payload(sym, row, f"仍在缓冲阈值前 {hold_rank} 名内（{rank_label}），继续持有"))
+            kept_symbols.add(sym)
+            grp = str(row.get("best_group", ""))
+            if grp:
+                group_counts[grp] = group_counts.get(grp, 0) + 1
+        else:
+            rank_label = f"可交易第 {t_rank} 名" if t_rank is not None else f"综合第 {g_rank} 名"
+            sell_items.append(_row_payload(sym, row, f"跌出缓冲前 {hold_rank} 名（当前{rank_label}），建议次日开盘卖出"))
+
+    slots_needed = max(int(buy_k) - len(keep_items), 0)
+    buy_items: list[dict[str, Any]] = []
+
+    if slots_needed > 0:
+        for _, row in tradable_df.iterrows():
+            sym = str(row["symbol"])
+            if sym in kept_symbols:
+                continue
+            grp = str(row.get("best_group", ""))
+            if max_per_group > 0 and grp and group_counts.get(grp, 0) >= max_per_group:
+                continue
+            if grp:
+                group_counts[grp] = group_counts.get(grp, 0) + 1
+            reason = f"可交易第 {int(row['tradable_rank'])} 名，通过风控与限组({max_per_group})检查，建议次日开盘补买"
+            buy_items.append(_row_payload(sym, row, reason))
+            if len(buy_items) >= slots_needed:
+                break
+
+    warning = ""
+    if regime and str(regime.get("light", "")).upper() == "RED":
+        warning = "【红灯避险提示】当前 MA20 处于红灯状态：建议优先空仓/降仓，暂缓执行下方补买清单！"
+    elif regime and str(regime.get("light", "")).upper() == "YELLOW":
+        warning = "【黄灯谨慎提示】本股票池仍在 20 日均线下方：建议半仓/轻仓，谨慎补买。"
+
+    target_portfolio = [x["symbol"] for x in keep_items] + [x["symbol"] for x in buy_items]
+    return {
+        "buy_k": int(buy_k),
+        "hold_rank": int(hold_rank),
+        "max_per_group": int(max_per_group),
+        "current_holdings_count": len(norm_holdings),
+        "keep": keep_items,
+        "sell": sell_items,
+        "buy": buy_items,
+        "target_portfolio": target_portfolio,
+        "regime_override_warning": warning,
+    }
+
+
+def _md_table(items: list[dict[str, Any]], empty_text: str) -> list[str]:
+    if not items:
+        return [empty_text, ""]
+    lines = [
+        "| 股票代码 | 所属组 | 可交易排名 | 综合分 | 预测涨幅(%) | 最新收盘价 | 风控标记 | 说明 |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |",
+    ]
+    for it in items:
+        t_rk = "-" if it["tradable_rank"] is None else str(it["tradable_rank"])
+        f_sc = "-" if it["final_score"] is None else f"{it['final_score']:.4f}"
+        e_rt = "-" if it["expected_return"] is None else f"{it['expected_return']:+.2f}%"
+        lp = "-" if it["last_price"] is None else f"{it['last_price']:.2f}"
+        rf = it["risk_flags"] or "正常"
+        lines.append(
+            f"| `{it['symbol']}` | {it['best_group'] or '-'} | {t_rk} | {f_sc} | {e_rt} | {lp} | {rf} | {it['reason']} |"
+        )
+    lines.append("")
+    return lines
+
+
+def render_daily_report_md(
+    summary: dict[str, Any],
+    regime: dict[str, Any],
+    rebalance_plan: dict[str, Any],
+    top_candidates: pd.DataFrame,
+) -> str:
+    """Render concise, human-readable daily live report (daily_report.md)."""
+    pool_sig = regime.get("pool_ma20", {})
+    idx_sig = regime.get("index_ma20", {})
+
+    lines: list[str] = [
+        f"# 每日实盘操作简报 ({summary.get('data_cutoff_date', '')})",
+        "",
+        f"- 运行批次：`{summary.get('run_name', '')}` | 数据源：`{summary.get('provider', '')}` | 覆盖标的：`{summary.get('unique_symbols', 0)}` 只 | 停牌/滞后：`{summary.get('stale_symbols_count', 0)}` 行",
+        "",
+        "## 一、仓位红绿灯（MA20 择时建议）",
+        "",
+        f"> **{regime.get('action_hint', '')}**",
+        "",
+        "| 指标 | 当前状态 | 截止日期 | 当前值 | 20日均线 | 偏离幅度 |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: |",
+    ]
+
+    p_diff = "-" if pool_sig.get("diff_pct") is None else f"{pool_sig['diff_pct']:+.2f}%"
+    p_nav = "-" if pool_sig.get("nav") is None else f"{pool_sig['nav']:.4f}"
+    p_ma = "-" if pool_sig.get("ma20") is None else f"{pool_sig['ma20']:.4f}"
+    lines.append(
+        f"| **本股票池等权 ({pool_sig.get('symbol_count', 0)}只)** | **{pool_sig.get('status', 'UNKNOWN')}** | {pool_sig.get('as_of_date', '-')} | {p_nav} | {p_ma} | {p_diff} |"
+    )
+
+    i_diff = "-" if idx_sig.get("diff_pct") is None else f"{idx_sig['diff_pct']:+.2f}%"
+    i_cl = "-" if idx_sig.get("close") is None else f"{idx_sig['close']:.2f}"
+    i_ma = "-" if idx_sig.get("ma20") is None else f"{idx_sig['ma20']:.2f}"
+    lines.append(
+        f"| 上证指数 (`{idx_sig.get('symbol', 'sh000001')}`) | **{idx_sig.get('status', 'UNKNOWN')}** | {idx_sig.get('as_of_date', '-')} | {i_cl} | {i_ma} | {i_diff} |"
+    )
+    lines.append("")
+
+    buy_k = rebalance_plan["buy_k"]
+    hold_rk = rebalance_plan["hold_rank"]
+    mpg = rebalance_plan["max_per_group"]
+    lines.extend(
+        [
+            f"## 二、持仓缓冲调仓清单（{buy_k}买{hold_rk}卖 · 风控过滤 · 每组限 {mpg} 只）",
+            "",
+        ]
+    )
+    if rebalance_plan.get("regime_override_warning"):
+        lines.extend([f"> ⚠️ **{rebalance_plan['regime_override_warning']}**", ""])
+
+    if rebalance_plan["current_holdings_count"] == 0:
+        lines.append("未传入当前持仓文件（`--holdings-file`），以下为**空仓建仓推荐 Top 10 清单**：")
+        lines.append("")
+        lines.extend(_md_table(rebalance_plan["buy"], "暂无满足条件的可交易候选。"))
+    else:
+        lines.append(
+            f"当前持仓 **{rebalance_plan['current_holdings_count']}** 只 → "
+            f"继续持有 **{len(rebalance_plan['keep'])}** 只 / 建议卖出 **{len(rebalance_plan['sell'])}** 只 / 建议补买 **{len(rebalance_plan['buy'])}** 只"
+        )
+        lines.append("")
+        lines.append("### 1. 建议卖出（跌出前 30 名）")
+        lines.append("")
+        lines.extend(_md_table(rebalance_plan["sell"], "无需要卖出的持仓。"))
+        lines.append("### 2. 继续持有（保留在缓冲前 30 名内）")
+        lines.append("")
+        lines.extend(_md_table(rebalance_plan["keep"], "无继续持有的仓位。"))
+        lines.append("### 3. 建议补买（次日开盘补齐目标仓位）")
+        lines.append("")
+        lines.extend(_md_table(rebalance_plan["buy"], "仓位已满，无需补买。"))
+
+    if rebalance_plan["target_portfolio"]:
+        codes_str = ", ".join(f"`{c}`" for c in rebalance_plan["target_portfolio"])
+        lines.extend([f"**调仓后目标持仓（{len(rebalance_plan['target_portfolio'])} 只）**：{codes_str}", ""])
+
+    lines.extend(["## 三、原始 Top 候选全览（兼容原有输出）", ""])
+    if top_candidates is not None and not top_candidates.empty:
+        lines.extend(
+            [
+                "| 排名 | 股票代码 | 所属组 | 综合分 | 预测涨幅(%) | 最新价 | 风控标记 |",
+                "| :---: | :--- | :--- | :---: | :---: | :---: | :--- |",
+            ]
+        )
+        for idx, row in top_candidates.head(20).iterrows():
+            rf = str(row.get("risk_flags", "") or "正常")
+            lines.append(
+                f"| {idx + 1} | `{row['symbol']}` | {row.get('best_group', '-')} | "
+                f"{float(row.get('final_score', 0.0)):.4f} | {float(row.get('expected_return', 0.0)):+.2f}% | "
+                f"{float(row.get('last_price', 0.0)):.2f} | {rf} |"
+            )
+        lines.append("")
+
+    return "\n".join(lines)
