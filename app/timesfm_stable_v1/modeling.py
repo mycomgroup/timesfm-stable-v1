@@ -49,15 +49,22 @@ def 默认模型目录() -> str:
     return str(PROJECT_ROOT / "artifacts" / "vendor" / "local_timesfm_model")
 
 
-def 加载模型(model_dir: str | None) -> Any:
+def 加载模型(
+    model_dir: str | None,
+    *,
+    max_context: int = 1024,
+    max_horizon: int = 256,
+    per_core_batch_size: int = 32,
+) -> Any:
     if TimesFM_2p5_200M_torch is None:
         raise ImportError("未发现可用 TimesFM 运行时，请确认本地 timesfm-master/src 可用。") from _timesfm_import_error
     实际目录 = model_dir or 默认模型目录()
     model = TimesFM_2p5_200M_torch.from_pretrained(实际目录, torch_compile=False)
     model.compile(
         ForecastConfig(
-            max_context=1024,
-            max_horizon=256,
+            max_context=max_context,
+            max_horizon=max_horizon,
+            per_core_batch_size=per_core_batch_size,
             normalize_inputs=True,
             use_continuous_quantile_head=True,
             force_flip_invariance=True,
@@ -114,7 +121,8 @@ class AdvancedStockModel:
             raise ValueError(f"horizon 必须为正整数，当前为 {horizon}。")
 
         # 1. 基础预测（传浅拷贝，防止 TimesFM 在 batch_size > 1 时原地 padding 修改 inputs 列表）
-        pts, qts = self.base_model.forecast(horizon=horizon, inputs=list(inputs), **kwargs)
+        orig_inputs = list(inputs)
+        pts, qts = self.base_model.forecast(horizon=horizon, inputs=list(orig_inputs), **kwargs)
         
         # 2. 如果没有适配器，直接返回基础预测
         if not self.adapter:
@@ -139,7 +147,7 @@ class AdvancedStockModel:
         adjusted_pts = pts.copy()
         adjusted_qts = qts.copy()
         expected_dim = len(self.adapter.weights.coef) - 1  # coef 含截距项
-        for i, context in enumerate(inputs):
+        for i, context in enumerate(orig_inputs):
             last_observed = float(context[-1])
             timesfm_point = float(pts[i, step])
             base_val = self.adapter.base_value(timesfm_point, last_observed)

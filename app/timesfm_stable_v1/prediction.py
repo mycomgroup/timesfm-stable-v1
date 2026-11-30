@@ -125,12 +125,32 @@ def load_stage2_entries(cfg: RuntimeConfig) -> list[Stage2SeedEntry]:
     return entries
 
 
+def _estimate_avg_amount_20d(df: pd.DataFrame) -> float:
+    if df.empty:
+        return 0.0
+    tail = df.tail(20)
+    if "amount" in tail.columns:
+        amt = pd.to_numeric(tail["amount"], errors="coerce").dropna()
+        if not amt.empty and float(amt.mean()) > 0.0:
+            return float(amt.mean())
+    if "close" in tail.columns and "volume" in tail.columns:
+        cl = pd.to_numeric(tail["close"], errors="coerce")
+        vol = pd.to_numeric(tail["volume"], errors="coerce")
+        est = (cl * vol * 100.0).dropna()
+        if not est.empty:
+            return float(est.mean())
+    return 0.0
+
+
 def predict_group(
     model: AdvancedStockModel,
     entry: Stage2SeedEntry,
     cfg: RuntimeConfig,
     context_len: int,
     start_date: str,
+    *,
+    history_cache: dict[tuple[str, str], pd.DataFrame] | None = None,
+    price_history_out: dict[str, pd.Series] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     symbols = get_stock_universe(
         entry.best_group,
@@ -142,51 +162,56 @@ def predict_group(
 
     success_rows: list[dict[str, Any]] = []
     failed_rows: list[dict[str, Any]] = []
+    prepared: list[dict[str, Any]] = []
 
     for symbol in symbols:
+        norm_sym = normalize_seed(symbol)
+        cache_key = (norm_sym, start_date)
         try:
-            req = DataRequest(
-                provider=cfg.provider,
-                symbol=symbol,
-                start=start_date,
-                end=cfg.end,
-                duckdb_path=cfg.market_duckdb if cfg.provider == "duckdb" else None,
-                value_column="close" if cfg.provider in {"akshare", "duckdb"} else "value",
-                auto_fetch_akshare=False,
-                akshare_adjust=cfg.akshare_adjust,
-                kline=True,
-            )
-            df = load_historical_data(req)
+            df = history_cache.get(cache_key) if history_cache is not None else None
+            if df is None:
+                req = DataRequest(
+                    provider=cfg.provider,
+                    symbol=symbol,
+                    start=start_date,
+                    end=cfg.end,
+                    duckdb_path=cfg.market_duckdb if cfg.provider == "duckdb" else None,
+                    value_column="close" if cfg.provider in {"akshare", "duckdb", "eastmoney"} else "value",
+                    auto_fetch_akshare=False,
+                    akshare_adjust=cfg.akshare_adjust,
+                    kline=True,
+                )
+                df = load_historical_data(req)
+                if history_cache is not None and not df.empty:
+                    history_cache[cache_key] = df
             if df.empty:
                 raise ValueError("empty_history")
+
+            if price_history_out is not None and norm_sym not in price_history_out:
+                dates_str = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+                vals = pd.to_numeric(df["close"] if "close" in df.columns else df["value"], errors="coerce")
+                price_history_out[norm_sym] = pd.Series(vals.to_numpy(dtype=float), index=dates_str.tolist()).dropna()
+
             series = df["value"].dropna().to_numpy(dtype="float32")
             if len(series) < context_len:
                 raise ValueError(f"insufficient_history:{len(series)}<{context_len}")
 
             model_input = series[-context_len:]
-            ohlcv_inputs = None
+            ohlcv_ctx = None
             ohlcv_cols = ["open", "high", "low", "close", "volume"]
             if all(c in df.columns for c in ohlcv_cols):
                 ohlcv = df[ohlcv_cols].to_numpy(dtype="float32")
-                ohlcv_inputs = [ohlcv[-context_len:] if len(ohlcv) > context_len else ohlcv]
+                ohlcv_ctx = ohlcv[-context_len:] if len(ohlcv) > context_len else ohlcv
 
-            pts, _ = model.forecast(inputs=[model_input], horizon=cfg.horizon, ohlcv_inputs=ohlcv_inputs)
-            pred_price = float(pts[0, cfg.horizon - 1])
-            last_price = float(series[-1])
-            expected_return = (pred_price - last_price) / last_price * 100.0
-            last_history_ts = pd.to_datetime(df["date"].iloc[-1])
-
-            success_rows.append(
+            prepared.append(
                 {
-                    "symbol": normalize_seed(symbol),
-                    "last_price": last_price,
-                    "predicted_price": pred_price,
-                    "expected_return": expected_return,
-                    "timestamp": str(last_history_ts),
-                    "last_history_date": str(last_history_ts.date()),
+                    "symbol": norm_sym,
+                    "model_input": model_input,
+                    "ohlcv_ctx": ohlcv_ctx,
+                    "last_price": float(series[-1]),
+                    "last_history_ts": pd.to_datetime(df["date"].iloc[-1]),
                     "history_points": int(len(series)),
-                    "context_length": int(min(context_len, len(series))),
-                    "provider": cfg.provider,
+                    "avg_amount_20d": _estimate_avg_amount_20d(df),
                 }
             )
         except Exception as exc:
@@ -194,23 +219,94 @@ def predict_group(
                 {
                     "seed": entry.seed,
                     "best_group": entry.best_group,
-                    "symbol": normalize_seed(symbol),
+                    "symbol": norm_sym,
                     "reason": type(exc).__name__,
                     "error": str(exc),
                     "provider": cfg.provider,
                 }
             )
 
+    if prepared:
+        try:
+            batch_inputs = [item["model_input"] for item in prepared]
+            batch_ohlcv = [item["ohlcv_ctx"] for item in prepared] if all(item["ohlcv_ctx"] is not None for item in prepared) else None
+            pts, _ = model.forecast(inputs=batch_inputs, horizon=cfg.horizon, ohlcv_inputs=batch_ohlcv)
+            target_idx = min(max(int(cfg.horizon) - 1, 0), pts.shape[1] - 1)
+            for idx, item in enumerate(prepared):
+                pred_price = float(pts[idx, target_idx])
+                last_price = item["last_price"]
+                expected_return = (pred_price - last_price) / last_price * 100.0
+                last_history_ts = item["last_history_ts"]
+                success_rows.append(
+                    {
+                        "symbol": item["symbol"],
+                        "last_price": last_price,
+                        "predicted_price": pred_price,
+                        "expected_return": expected_return,
+                        "avg_amount_20d": item["avg_amount_20d"],
+                        "timestamp": str(last_history_ts),
+                        "last_history_date": str(last_history_ts.date()),
+                        "history_points": item["history_points"],
+                        "context_length": int(min(context_len, item["history_points"])),
+                        "provider": cfg.provider,
+                    }
+                )
+        except Exception:
+            # Fallback to per-symbol forecasting for granular error isolation
+            for item in prepared:
+                try:
+                    ohlcv_in = [item["ohlcv_ctx"]] if item["ohlcv_ctx"] is not None else None
+                    pts, _ = model.forecast(inputs=[item["model_input"]], horizon=cfg.horizon, ohlcv_inputs=ohlcv_in)
+                    pred_price = float(pts[0, min(max(int(cfg.horizon) - 1, 0), pts.shape[1] - 1)])
+                    last_price = item["last_price"]
+                    expected_return = (pred_price - last_price) / last_price * 100.0
+                    last_history_ts = item["last_history_ts"]
+                    success_rows.append(
+                        {
+                            "symbol": item["symbol"],
+                            "last_price": last_price,
+                            "predicted_price": pred_price,
+                            "expected_return": expected_return,
+                            "avg_amount_20d": item["avg_amount_20d"],
+                            "timestamp": str(last_history_ts),
+                            "last_history_date": str(last_history_ts.date()),
+                            "history_points": item["history_points"],
+                            "context_length": int(min(context_len, item["history_points"])),
+                            "provider": cfg.provider,
+                        }
+                    )
+                except Exception as exc:
+                    failed_rows.append(
+                        {
+                            "seed": entry.seed,
+                            "best_group": entry.best_group,
+                            "symbol": item["symbol"],
+                            "reason": type(exc).__name__,
+                            "error": str(exc),
+                            "provider": cfg.provider,
+                        }
+                    )
+
     return pd.DataFrame(success_rows), pd.DataFrame(failed_rows)
 
 
-def run_prediction(cfg: RuntimeConfig, logger: Any, groups_dir: Path | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def run_prediction(
+    cfg: RuntimeConfig,
+    logger: Any,
+    groups_dir: Path | None = None,
+    *,
+    price_history_out: dict[str, pd.Series] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     entries = load_stage2_entries(cfg)
-    base_model = 加载模型(str(cfg.model_dir))
+    max_needed_ctx = max((cfg.context_length or e.adapter_context_len) for e in entries)
+    compile_ctx = max(32, ((int(max_needed_ctx) + 31) // 32) * 32)
+    compile_horizon = max(128, ((int(cfg.horizon) + 127) // 128) * 128)
+    base_model = 加载模型(str(cfg.model_dir), max_context=compile_ctx, max_horizon=compile_horizon, per_core_batch_size=32)
 
     group_frames: list[pd.DataFrame] = []
     failed_frames: list[pd.DataFrame] = []
     group_summary_rows: list[dict[str, Any]] = []
+    history_cache: dict[tuple[str, str], pd.DataFrame] = {}
 
     for entry in entries:
         adapter_weights = load_adapter(str(entry.adapter_path))
@@ -226,7 +322,15 @@ def run_prediction(cfg: RuntimeConfig, logger: Any, groups_dir: Path | None = No
             start_date,
             cfg.end,
         )
-        group_df, failed_df = predict_group(model, entry, cfg, context_len, start_date)
+        group_df, failed_df = predict_group(
+            model,
+            entry,
+            cfg,
+            context_len,
+            start_date,
+            history_cache=history_cache,
+            price_history_out=price_history_out,
+        )
 
         if not failed_df.empty:
             failed_frames.append(failed_df)
@@ -291,16 +395,23 @@ def run_prediction(cfg: RuntimeConfig, logger: Any, groups_dir: Path | None = No
         raise RuntimeError("没有生成任何有效预测结果")
 
     all_predictions = pd.concat(group_frames, ignore_index=True)
-    all_predictions = score_predictions(all_predictions)
+    all_predictions = score_predictions(all_predictions, ranking_mode=cfg.ranking_mode)
     all_predictions = all_predictions.sort_values(
         by=["final_score", "expected_return", "recent20_avg_ret"],
         ascending=[False, False, False],
     ).reset_index(drop=True)
-    top_candidates = select_top_candidates(all_predictions, cfg.top_k)
+    top_candidates = select_top_candidates(
+        all_predictions,
+        cfg.top_k,
+        min_price=cfg.min_price,
+        max_per_group=cfg.max_per_group,
+        min_avg_amount_20d=cfg.min_avg_amount_20d,
+    )
     failed_symbols = (
         pd.concat(failed_frames, ignore_index=True)
         if failed_frames
         else pd.DataFrame(columns=["seed", "best_group", "symbol", "reason", "error", "provider"])
     )
     return all_predictions, top_candidates, pd.DataFrame(group_summary_rows), failed_symbols
+
 

@@ -40,6 +40,10 @@ def refresh_latest(run_dir: Path, latest_dir: Path) -> None:
         "group_run_summary.csv",
         "runtime_config.json",
         "artifact_runtime_manifest.json",
+        "timing_signal.json",
+        "target_weights.csv",
+        "rebalance_orders.csv",
+        "portfolio_state_snapshot.json",
     ]:
         src = run_dir / name
         if src.exists():

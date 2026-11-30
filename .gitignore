@@ -5,8 +5,12 @@ runs/*
 !runs/.gitkeep
 latest/*
 !latest/.gitkeep
+latest_*/
+state/*
+!state/.gitkeep
 logs/*
 !logs/.gitkeep
 tmp/*
 !tmp/.gitkeep
+
 

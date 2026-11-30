@@ -143,6 +143,8 @@ def load_historical_data(req: DataRequest) -> pd.DataFrame:
         return load_from_tushare(req)
     if req.provider == "akshare":
         return load_from_akshare(req)
+    if req.provider == "eastmoney":
+        return load_from_eastmoney(req)
     if req.provider == "duckdb":
         return load_from_duckdb(req)
     raise ValueError(f"不支持的数据源: {req.provider}")
@@ -250,8 +252,8 @@ def load_from_duckdb(req: DataRequest) -> pd.DataFrame:
     con = duckdb.connect(req.duckdb_path, read_only=True)
     try:
         sql = (
-            "SELECT date, open, high, low, close, volume FROM daily_data "
-            "WHERE symbol = ?"
+            "SELECT date, open, high, low, close, volume, amount FROM daily_data "
+            "WHERE symbol = ? AND close > 0 AND volume > 0"
         )
         params: list[object] = [db_symbol]
         if req.akshare_adjust:
@@ -271,9 +273,10 @@ def load_from_duckdb(req: DataRequest) -> pd.DataFrame:
     if df.empty:
         raise ValueError(f"DuckDB 未返回数据: {req.symbol}")
 
+    df = df.drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
     val_col = req.value_column or "close"
     if req.kline:
-        extra_cols = [c for c in ["open", "high", "low", "close", "volume"] if c in df.columns]
+        extra_cols = [c for c in ["open", "high", "low", "close", "volume", "amount"] if c in df.columns]
         return _standardize_output(df, "date", val_col, req.symbol, extra_cols=extra_cols)
 
     return _standardize_output(df, "date", val_col, req.symbol)
@@ -391,11 +394,203 @@ def _standardize_output(
         df = df.assign(value=df["close"])
     
     # Final column alignment
-    target_cols = ["date", "value", "open", "high", "low", "close", "volume"]
+    target_cols = ["date", "value", "open", "high", "low", "close", "volume", "amount"]
     actual_cols = [c for c in target_cols if c in df.columns]
-    
+
     df = df[actual_cols].sort_values("date").reset_index(drop=True)
     return df
+
+
+def _to_eastmoney_secid(symbol: str, is_index: bool = False) -> str:
+    s = symbol.strip().lower()
+    digits = "".join(ch for ch in s if ch.isdigit()).zfill(6)
+    if is_index:
+        if s.startswith("sz") or digits.startswith("399"):
+            return f"0.{digits}"
+        return f"1.{digits}"
+    if s.startswith("sh") or digits.startswith(("5", "6", "9")):
+        return f"1.{digits}"
+    return f"0.{digits}"
+
+
+def _fetch_eastmoney_kline(
+    secid: str,
+    beg: str = "20200101",
+    end: str = "20991231",
+    fqt: int = 1,
+    retries: int = 4,
+    timeout: int = 15,
+) -> list[str]:
+    import json
+    import time
+    import urllib.request
+
+    url = (
+        f"https://push2his.eastmoney.com/api/qt/stock/kline/get"
+        f"?secid={secid}&fields1=f1,f2,f3,f4,f5,f6"
+        f"&fields2=f51,f52,f53,f54,f55,f56,f57"
+        f"&klt=101&fqt={fqt}&beg={beg}&end={end}"
+    )
+    last_err: Exception | None = None
+    for attempt in range(retries):
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+                    "Referer": "https://quote.eastmoney.com/",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            data = payload.get("data")
+            if not data:
+                return []
+            return list(data.get("klines", []) or [])
+        except Exception as exc:
+            last_err = exc
+            time.sleep(0.4 * (attempt + 1))
+    raise RuntimeError(f"EastMoney 行情拉取失败 ({secid}): {last_err}")
+
+
+def load_from_eastmoney(req: DataRequest) -> pd.DataFrame:
+    if not req.symbol:
+        raise ValueError("eastmoney 模式必须提供 symbol")
+    beg = _akshare_date(req.start) or "20200101"
+    end = _akshare_date(req.end) or "20991231"
+    fqt_map = {"qfq": 1, "hfq": 2, "": 0}
+    fqt = fqt_map.get((req.akshare_adjust or "qfq").lower(), 1)
+    secid = _to_eastmoney_secid(req.symbol, is_index=False)
+    klines = _fetch_eastmoney_kline(secid, beg=beg, end=end, fqt=fqt)
+    if not klines:
+        raise ValueError(f"EastMoney 未返回数据: {req.symbol}")
+
+    rows: list[dict[str, object]] = []
+    for line in klines:
+        # EastMoney order: f51=date, f52=open, f53=close, f54=high, f55=low, f56=volume, f57=amount
+        parts = line.split(",")
+        if len(parts) < 7:
+            continue
+        op, cl, hi, lo, vol, amt = (
+            float(parts[1]),
+            float(parts[2]),
+            float(parts[3]),
+            float(parts[4]),
+            float(parts[5]),
+            float(parts[6]),
+        )
+        if op <= 0 or cl <= 0 or hi <= 0 or lo <= 0 or vol <= 0:
+            continue
+        rows.append(
+            {
+                "date": parts[0],
+                "open": op,
+                "close": cl,
+                "high": hi,
+                "low": lo,
+                "volume": vol,
+                "amount": amt,
+            }
+        )
+    if not rows:
+        raise ValueError(f"EastMoney 无有效日线数据: {req.symbol}")
+    df = pd.DataFrame(rows)
+    extra_cols = ["open", "high", "low", "close", "volume", "amount"] if req.kline else None
+    return _standardize_output(df, "date", "close", req.symbol, extra_cols=extra_cols)
+
+
+def load_index_history(
+    index_symbol: str,
+    provider: str,
+    *,
+    index_duckdb: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> pd.DataFrame:
+    """Load daily index close history (`date`, `close`) for market timing (e.g. CSI 800 `sh000906`).
+
+    For DuckDB, falls back to synthetic 50/50 CSI300+CSI500 proxy if `sh000906` is absent.
+    """
+    sym = index_symbol.strip().lower()
+    if provider == "duckdb" and index_duckdb and Path(index_duckdb).exists():
+        import duckdb
+
+        con = duckdb.connect(index_duckdb, read_only=True)
+        try:
+            def _q_idx(code: str) -> pd.DataFrame:
+                sql = "SELECT date, close FROM index_daily_data WHERE symbol = ? AND close > 0"
+                params: list[object] = [code]
+                if start:
+                    sql += " AND date >= ?"
+                    params.append(start)
+                if end:
+                    sql += " AND date <= ?"
+                    params.append(end)
+                sql += " ORDER BY date"
+                out = con.execute(sql, params).fetchdf()
+                if not out.empty:
+                    out["date"] = pd.to_datetime(out["date"]).dt.strftime("%Y-%m-%d")
+                    out = out.drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
+                return out
+
+            df = _q_idx(sym)
+            if not df.empty:
+                return df
+            if sym == "sh000906":
+                df300 = _q_idx("sh000300")
+                df500 = _q_idx("sh000905")
+                if not df300.empty and not df500.empty:
+                    merged = pd.merge(
+                        df300.rename(columns={"close": "c300"}),
+                        df500.rename(columns={"close": "c500"}),
+                        on="date",
+                        how="inner",
+                    ).sort_values("date")
+                    r300 = merged["c300"].pct_change().fillna(0.0)
+                    r500 = merged["c500"].pct_change().fillna(0.0)
+                    proxy = 1000.0 * (1.0 + 0.5 * r300 + 0.5 * r500).cumprod()
+                    return pd.DataFrame({"date": merged["date"].tolist(), "close": proxy.to_numpy(dtype=float)})
+        finally:
+            con.close()
+
+    # Live index fetch via AkShare (if installed) or EastMoney direct HTTP
+    if provider == "akshare":
+        try:
+            import akshare as ak
+
+            df_ak = ak.stock_zh_index_daily(symbol=sym)
+            if df_ak is not None and not df_ak.empty:
+                out = pd.DataFrame(
+                    {
+                        "date": pd.to_datetime(df_ak["date"]).dt.strftime("%Y-%m-%d"),
+                        "close": pd.to_numeric(df_ak["close"], errors="coerce"),
+                    }
+                ).dropna()
+                if start:
+                    out = out[out["date"] >= str(start)]
+                if end:
+                    out = out[out["date"] <= str(end)]
+                out = out.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+                if not out.empty:
+                    return out
+        except Exception as exc:
+            logger.warning("AkShare 指数拉取失败 (%s)，回退 EastMoney: %s", sym, exc)
+
+    beg = _akshare_date(start) or "20200101"
+    end_str = _akshare_date(end) or "20991231"
+    secid = _to_eastmoney_secid(sym, is_index=True)
+    klines = _fetch_eastmoney_kline(secid, beg=beg, end=end_str, fqt=0)
+    rows = []
+    for line in klines:
+        parts = line.split(",")
+        if len(parts) < 3:
+            continue
+        cl = float(parts[2])
+        if cl > 0:
+            rows.append({"date": parts[0], "close": cl})
+    if not rows:
+        raise ValueError(f"无法获取指数行情: {index_symbol}")
+    return pd.DataFrame(rows).drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
 
 
 def _tushare_date(date_str: str | None) -> str | None:
