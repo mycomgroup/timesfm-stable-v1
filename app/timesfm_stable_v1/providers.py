@@ -376,7 +376,7 @@ def load_from_akshare(req: DataRequest) -> pd.DataFrame:
     if req.kline:
         # AkShare 常见列名转换为标准英文
         # 即使接口返回的是英文，extra_cols 也会在 _standardize_output中被正确识别
-        ohlc_map = {"开盘": "open", "最高": "high", "最低": "low", "成交量": "volume"}
+        ohlc_map = {"开盘": "open", "最高": "high", "最低": "low", "成交量": "volume", "成交额": "amount"}
         extra_cols = []
         for cn, en in ohlc_map.items():
             if cn in df.columns:
@@ -401,7 +401,7 @@ def _standardize_output(
     
     # Handle extra OHLCV columns
     std_map = {
-        "开盘": "open", "最高": "high", "最低": "low", "成交量": "volume", "vol": "volume", "收盘": "close"
+        "开盘": "open", "最高": "high", "最低": "low", "成交量": "volume", "vol": "volume", "收盘": "close", "成交额": "amount"
     }
     if extra_cols:
         for col in extra_cols:
