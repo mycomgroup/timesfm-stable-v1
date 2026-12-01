@@ -85,6 +85,16 @@ PYTHON_BIN=python3.12 bash stable-v1/scripts/doctor.sh
 
 ## 每日运行
 
+推荐使用已审计的 **100W × 10 只股票** 一键实盘入口（默认锁定 `pure_signal`、`10买30卖限组2`、`>=5元`、`20日均成交额>=3000万`、自动读 `configs/holdings.txt` 并按 Blend 50/50 MA20 红绿灯折算 100 股整数手）：
+
+```bash
+bash scripts/run_live_100w_10stocks.sh
+# 试跑小资金（如 30 万）可直接覆盖：
+CAPITAL=300000 bash scripts/run_live_100w_10stocks.sh
+```
+
+通用入口：
+
 ```bash
 bash stable-v1/scripts/run_live.sh
 ```
@@ -106,16 +116,19 @@ PYTHON_BIN=/Users/yuping/Downloads/git/timesfm-cn-forecast-clean/.venv/bin/pytho
 - `AKSHARE_ADJUST=qfq`
 - `MODEL_DIR=/abs/path/to/model`
 - `PYTHON_BIN=/abs/path/to/python`
+- `RANKING_MODE=composite|pure_signal`
 - `RISK_MODE=tag_only|filter`（默认 `tag_only` 仅标记风险；设为 `filter` 时过滤停牌/涨停）
 - `MAX_PER_GROUP=0`（默认不限组内席位；可设为 `2` 限制每组最多选 2 只）
+- `MIN_PRICE=5.0` / `MIN_AVG_AMOUNT_20D=30000000`
 - `HOLDINGS_FILE=configs/holdings.txt`（可选，传入当前持仓代码列表，自动生成 10 买 30 卖持仓缓冲调仓清单，格式参考 `configs/holdings.example.txt`）
-- `BUFFER_BUY_K=10` / `BUFFER_HOLD_RANK=30` / `BUFFER_MAX_PER_GROUP=2`
+- `BUFFER_BUY_K=10` / `BUFFER_HOLD_RANK=30` / `BUFFER_MAX_PER_GROUP=2` / `BUFFER_MIN_PRICE=5.0` / `BUFFER_MIN_AVG_AMOUNT_20D=30000000`
+- `CAPITAL=1000000`（账户资金，用于在 `daily_report.md` 自动计算 100 股整数手下单参考）
 
 ## 输出约定
 
 每次运行会写入 `stable-v1/runs/<timestamp>/`，固定产出：
 
-- `daily_report.md`（**推荐每天直接看这个**：含本池/上证 MA20 仓位红绿灯、10买30卖调仓清单、Top 候选全览）
+- `daily_report.md`（**推荐每天直接看这个**：含本池/中证800 MA20 仓位红绿灯、10买30卖调仓清单与整数手下单参考、Top 候选全览）
 - `rebalance_plan.json`（结构化红绿灯与继续持有/卖出/补买清单）
 - `top_candidates.csv`
 - `all_group_predictions.csv`

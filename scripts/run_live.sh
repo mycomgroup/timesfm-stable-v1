@@ -61,11 +61,17 @@ AKSHARE_ADJUST="${AKSHARE_ADJUST:-qfq}"
 MODEL_DIR="${MODEL_DIR:-}"
 OUTPUT_DIR="${OUTPUT_DIR:-}"
 RISK_MODE="${RISK_MODE:-}"
+RANKING_MODE="${RANKING_MODE:-}"
+MIN_PRICE="${MIN_PRICE:-}"
+MIN_AVG_AMOUNT_20D="${MIN_AVG_AMOUNT_20D:-}"
 MAX_PER_GROUP="${MAX_PER_GROUP:-}"
 HOLDINGS_FILE="${HOLDINGS_FILE:-}"
 BUFFER_BUY_K="${BUFFER_BUY_K:-}"
 BUFFER_HOLD_RANK="${BUFFER_HOLD_RANK:-}"
 BUFFER_MAX_PER_GROUP="${BUFFER_MAX_PER_GROUP:-}"
+BUFFER_MIN_PRICE="${BUFFER_MIN_PRICE:-}"
+BUFFER_MIN_AVG_AMOUNT_20D="${BUFFER_MIN_AVG_AMOUNT_20D:-}"
+CAPITAL="${CAPITAL:-}"
 
 ARGS=(
   -m timesfm_stable_v1.cli
@@ -108,6 +114,15 @@ fi
 if [ -n "${RISK_MODE}" ]; then
   ARGS+=(--risk-mode "${RISK_MODE}")
 fi
+if [ -n "${RANKING_MODE}" ]; then
+  ARGS+=(--ranking-mode "${RANKING_MODE}")
+fi
+if [ -n "${MIN_PRICE}" ]; then
+  ARGS+=(--min-price "${MIN_PRICE}")
+fi
+if [ -n "${MIN_AVG_AMOUNT_20D}" ]; then
+  ARGS+=(--min-avg-amount-20d "${MIN_AVG_AMOUNT_20D}")
+fi
 if [ -n "${MAX_PER_GROUP}" ]; then
   ARGS+=(--max-per-group "${MAX_PER_GROUP}")
 fi
@@ -122,6 +137,15 @@ if [ -n "${BUFFER_HOLD_RANK}" ]; then
 fi
 if [ -n "${BUFFER_MAX_PER_GROUP}" ]; then
   ARGS+=(--buffer-max-per-group "${BUFFER_MAX_PER_GROUP}")
+fi
+if [ -n "${BUFFER_MIN_PRICE}" ]; then
+  ARGS+=(--buffer-min-price "${BUFFER_MIN_PRICE}")
+fi
+if [ -n "${BUFFER_MIN_AVG_AMOUNT_20D}" ]; then
+  ARGS+=(--buffer-min-avg-amount-20d "${BUFFER_MIN_AVG_AMOUNT_20D}")
+fi
+if [ -n "${CAPITAL}" ]; then
+  ARGS+=(--capital "${CAPITAL}")
 fi
 
 echo "=== Running stable-v1 live prediction (${PROVIDER}) ==="

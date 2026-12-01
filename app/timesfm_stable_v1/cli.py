@@ -68,6 +68,9 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--buffer-buy-k", type=int, default=None, help="target portfolio size for buffered rebalance (default: 10)")
     run_parser.add_argument("--buffer-hold-rank", type=int, default=None, help="rank threshold to keep existing holdings (default: 30)")
     run_parser.add_argument("--buffer-max-per-group", type=int, default=None, help="max stocks per group in buffered rebalance (default: 2)")
+    run_parser.add_argument("--buffer-min-price", type=float, default=None, help="min close price for buffered rebalance buys (default: 5.0)")
+    run_parser.add_argument("--buffer-min-avg-amount-20d", type=float, default=None, help="min 20d avg turnover in CNY for buffered buys (default: 30000000)")
+    run_parser.add_argument("--capital", type=float, default=None, help="account capital in CNY for integer-lot sizing in daily_report.md (default: 1000000)")
 
     retrain_parser = subparsers.add_parser(
         "retrain-weekly",
@@ -336,6 +339,9 @@ def run_live(args: argparse.Namespace) -> int:
         hold_rank=cfg.buffer_hold_rank,
         max_per_group=cfg.buffer_max_per_group,
         regime=regime,
+        min_price=cfg.buffer_min_price,
+        min_avg_amount_20d=cfg.buffer_min_avg_amount_20d,
+        capital=cfg.capital,
     )
     write_json(run_dir / "rebalance_plan.json", {"regime": regime, "rebalance_plan": rebalance_plan})
 
@@ -361,6 +367,9 @@ def run_live(args: argparse.Namespace) -> int:
         "buffer_buy_k": cfg.buffer_buy_k,
         "buffer_hold_rank": cfg.buffer_hold_rank,
         "buffer_max_per_group": cfg.buffer_max_per_group,
+        "buffer_min_price": cfg.buffer_min_price,
+        "buffer_min_avg_amount_20d": cfg.buffer_min_avg_amount_20d,
+        "capital": cfg.capital,
         "portfolio_enabled": cfg.portfolio_enabled,
         "rebalance_period": cfg.rebalance_period,
         "timing_mode": cfg.timing_mode,
@@ -400,6 +409,11 @@ def run_live(args: argparse.Namespace) -> int:
         "regime_signal": regime,
         "rebalance_summary": {
             "holdings_file": str(cfg.holdings_file) if cfg.holdings_file else None,
+            "capital": rebalance_plan["capital"],
+            "target_exposure": rebalance_plan["target_exposure"],
+            "per_stock_budget_suggested": rebalance_plan["per_stock_budget_suggested"],
+            "min_price": rebalance_plan["min_price"],
+            "min_avg_amount_20d": rebalance_plan["min_avg_amount_20d"],
             "current_holdings_count": rebalance_plan["current_holdings_count"],
             "keep_count": len(rebalance_plan["keep"]),
             "sell_count": len(rebalance_plan["sell"]),

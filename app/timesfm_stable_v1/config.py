@@ -48,6 +48,9 @@ class ProductionConfig:
     default_buffer_buy_k: int = 10
     default_buffer_hold_rank: int = 30
     default_buffer_max_per_group: int = 2
+    default_buffer_min_price: float = 5.0
+    default_buffer_min_avg_amount_20d: float = 30_000_000.0
+    default_capital: float = 1_000_000.0
     default_ma20_window: int = 20
     default_regime_index: str = "sh000906"
 
@@ -93,6 +96,9 @@ class RuntimeConfig:
     buffer_buy_k: int = 10
     buffer_hold_rank: int = 30
     buffer_max_per_group: int = 2
+    buffer_min_price: float = 5.0
+    buffer_min_avg_amount_20d: float = 30_000_000.0
+    capital: float = 1_000_000.0
     ma20_window: int = 20
     regime_index: str = "sh000906"
 
@@ -184,6 +190,13 @@ def load_production_config(project_root: Path | None = None, config_path: Path |
         default_buffer_buy_k=int(defaults.get("buffer_buy_k", 10) or 10),
         default_buffer_hold_rank=int(defaults.get("buffer_hold_rank", 30) or 30),
         default_buffer_max_per_group=int(defaults.get("buffer_max_per_group", 2) or 2),
+        default_buffer_min_price=float(defaults.get("buffer_min_price", 5.0) if defaults.get("buffer_min_price") is not None else 5.0),
+        default_buffer_min_avg_amount_20d=float(
+            defaults.get("buffer_min_avg_amount_20d", 30_000_000.0)
+            if defaults.get("buffer_min_avg_amount_20d") is not None
+            else 30_000_000.0
+        ),
+        default_capital=float(defaults.get("capital", 1_000_000.0) or 1_000_000.0),
         default_ma20_window=int(defaults.get("ma20_window", 20) or 20),
         default_regime_index=str(defaults.get("regime_index", "sh000906") or "sh000906"),
     )
@@ -217,6 +230,12 @@ def build_runtime_config(args: Any, project_root: Path | None = None, config_pat
     raw_buf_buy_k = getattr(args, "buffer_buy_k", None)
     raw_buf_hold_rank = getattr(args, "buffer_hold_rank", None)
     raw_buf_mpg = getattr(args, "buffer_max_per_group", None)
+    raw_buf_min_price = getattr(args, "buffer_min_price", None)
+    raw_buf_min_amt = getattr(args, "buffer_min_avg_amount_20d", None)
+    raw_capital = getattr(args, "capital", None)
+
+    eff_min_price = float(arg_min_price) if arg_min_price is not None else prod.min_price
+    eff_min_amt = float(arg_min_amt) if arg_min_amt is not None else prod.min_avg_amount_20d
 
     return RuntimeConfig(
         project_root=root,
@@ -250,9 +269,9 @@ def build_runtime_config(args: Any, project_root: Path | None = None, config_pat
         batch_dir=(root / prod.batch_dir).resolve(),
         group_definitions_dir=(root / prod.group_definitions_dir).resolve(),
         ranking_mode=str(getattr(args, "ranking_mode", None) or prod.ranking_mode),
-        min_price=float(arg_min_price) if arg_min_price is not None else prod.min_price,
+        min_price=eff_min_price,
         max_per_group=int(arg_max_pg) if arg_max_pg is not None else prod.max_per_group,
-        min_avg_amount_20d=float(arg_min_amt) if arg_min_amt is not None else prod.min_avg_amount_20d,
+        min_avg_amount_20d=eff_min_amt,
         portfolio_enabled=bool(getattr(args, "enable_portfolio", False) or prod.portfolio_enabled),
         rebalance_period=int(getattr(args, "rebalance_period", None) or prod.rebalance_period),
         timing_mode=str(getattr(args, "timing_mode", None) or prod.timing_mode),
@@ -265,6 +284,17 @@ def build_runtime_config(args: Any, project_root: Path | None = None, config_pat
         buffer_buy_k=int(raw_buf_buy_k) if raw_buf_buy_k is not None else prod.default_buffer_buy_k,
         buffer_hold_rank=int(raw_buf_hold_rank) if raw_buf_hold_rank is not None else prod.default_buffer_hold_rank,
         buffer_max_per_group=int(raw_buf_mpg) if raw_buf_mpg is not None else prod.default_buffer_max_per_group,
+        buffer_min_price=(
+            float(raw_buf_min_price)
+            if raw_buf_min_price is not None
+            else (eff_min_price if eff_min_price is not None else prod.default_buffer_min_price)
+        ),
+        buffer_min_avg_amount_20d=(
+            float(raw_buf_min_amt)
+            if raw_buf_min_amt is not None
+            else (eff_min_amt if eff_min_amt is not None else prod.default_buffer_min_avg_amount_20d)
+        ),
+        capital=float(raw_capital) if raw_capital is not None else prod.default_capital,
         ma20_window=prod.default_ma20_window,
         regime_index=prod.default_regime_index,
     )

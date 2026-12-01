@@ -338,8 +338,10 @@ def build_rebalance_plan(
     max_per_group: int = 2,
     regime: dict[str, Any] | None = None,
     min_price: float | None = 5.0,
+    min_avg_amount_20d: float | None = 30_000_000.0,
+    capital: float = 1_000_000.0,
 ) -> dict[str, Any]:
-    """Build buffered rebalance plan (default: buy Top 10 tradable >= min_price with max 2/group, sell if rank > 30)."""
+    """Build buffered rebalance plan (default: 100W / 10 stocks, tradable >=5 RMB & >=30M avg turnover, max 2/group, sell >30)."""
     norm_holdings: list[str] = []
     seen_h: set[str] = set()
     for sym in holdings or []:
@@ -348,12 +350,28 @@ def build_rebalance_plan(
             seen_h.add(code)
             norm_holdings.append(code)
 
+    if regime and regime.get("target_exposure") is not None:
+        target_exposure = float(regime["target_exposure"])
+    elif regime and str(regime.get("light", "")).upper() == "RED":
+        target_exposure = 0.0
+    elif regime and str(regime.get("light", "")).upper() == "YELLOW":
+        target_exposure = 0.5
+    else:
+        target_exposure = 1.0
+    per_stock_full = float(capital) / max(int(buy_k), 1)
+    per_stock_suggested = per_stock_full * target_exposure
+
     if all_predictions.empty:
         return {
             "buy_k": int(buy_k),
             "hold_rank": int(hold_rank),
             "max_per_group": int(max_per_group),
             "min_price": min_price,
+            "min_avg_amount_20d": min_avg_amount_20d,
+            "capital": float(capital),
+            "target_exposure": target_exposure,
+            "per_stock_budget_full": round(per_stock_full, 2),
+            "per_stock_budget_suggested": round(per_stock_suggested, 2),
             "current_holdings_count": len(norm_holdings),
             "keep": [],
             "sell": [],
@@ -378,17 +396,29 @@ def build_rebalance_plan(
     if "risk_flags" not in ranked_all.columns:
         ranked_all["risk_flags"] = ""
 
-    # Assign tradable_rank among tradable rows (excluding < min_price for new buys, while preserving held lookup)
+    # Assign tradable_rank among tradable rows (excluding < min_price and illiquid < min_avg_amount_20d for new buys)
     tradable_mask = ranked_all["tradable"] == True  # noqa: E712
     if min_price is not None and "last_price" in ranked_all.columns:
         tradable_mask = tradable_mask & (pd.to_numeric(ranked_all["last_price"], errors="coerce").fillna(0.0) >= float(min_price))
+    if min_avg_amount_20d is not None and float(min_avg_amount_20d) > 0 and "avg_amount_20d" in ranked_all.columns:
+        amt_series = pd.to_numeric(ranked_all["avg_amount_20d"], errors="coerce")
+        if (amt_series > 0).any():
+            tradable_mask = tradable_mask & (amt_series.fillna(0.0) >= float(min_avg_amount_20d))
     tradable_df = ranked_all[tradable_mask].copy().reset_index(drop=True)
     tradable_df["tradable_rank"] = range(1, len(tradable_df) + 1)
     tradable_rank_map = dict(zip(tradable_df["symbol"], tradable_df["tradable_rank"]))
 
     by_symbol = {row["symbol"]: row for _, row in ranked_all.iterrows()}
 
-    def _row_payload(sym: str, row: pd.Series | None, reason: str) -> dict[str, Any]:
+    def _lot_sizing(price: float | None) -> tuple[int, int, float, int]:
+        if price is None or price <= 0:
+            return 0, 0, 0.0, 0
+        sugg_shares = int((per_stock_suggested / price) // 100) * 100
+        full_shares = int((per_stock_full / price) // 100) * 100
+        est_amt = round(sugg_shares * price, 2)
+        return sugg_shares, sugg_shares // 100, est_amt, full_shares
+
+    def _row_payload(sym: str, row: pd.Series | None, reason: str, *, include_sizing: bool = False) -> dict[str, Any]:
         if row is None:
             return {
                 "symbol": sym,
@@ -398,9 +428,18 @@ def build_rebalance_plan(
                 "expected_return": None,
                 "final_score": None,
                 "last_price": None,
+                "avg_amount_20d_wan": None,
                 "risk_flags": "out_of_universe",
+                "suggested_shares": None,
+                "suggested_lots": None,
+                "suggested_amount": None,
+                "full_shares": None,
                 "reason": reason,
             }
+        lp = round(float(row.get("last_price", 0.0)), 4)
+        raw_amt = row.get("avg_amount_20d")
+        amt_wan = round(float(raw_amt) / 10_000.0, 1) if raw_amt is not None and pd.notna(raw_amt) and float(raw_amt) > 0 else None
+        s_sh, s_lots, s_amt, f_sh = _lot_sizing(lp) if include_sizing else (None, None, None, None)
         return {
             "symbol": sym,
             "best_group": str(row.get("best_group", "")),
@@ -408,8 +447,13 @@ def build_rebalance_plan(
             "tradable_rank": int(tradable_rank_map[sym]) if sym in tradable_rank_map else None,
             "expected_return": round(float(row.get("expected_return", 0.0)), 4),
             "final_score": round(float(row.get("final_score", 0.0)), 6),
-            "last_price": round(float(row.get("last_price", 0.0)), 4),
+            "last_price": lp,
+            "avg_amount_20d_wan": amt_wan,
             "risk_flags": str(row.get("risk_flags", "")),
+            "suggested_shares": s_sh,
+            "suggested_lots": s_lots,
+            "suggested_amount": s_amt,
+            "full_shares": f_sh,
             "reason": reason,
         }
 
@@ -459,22 +503,28 @@ def build_rebalance_plan(
                 continue
             if grp:
                 group_counts[grp] = group_counts.get(grp, 0) + 1
-            reason = f"可交易第 {int(row['tradable_rank'])} 名，通过风控与限组({max_per_group})检查，建议次日开盘补买"
-            buy_items.append(_row_payload(sym, row, reason))
+            reason = f"可交易第 {int(row['tradable_rank'])} 名，通过风控/流动性与限组({max_per_group})检查，建议次日开盘补买"
+            buy_items.append(_row_payload(sym, row, reason, include_sizing=True))
             if len(buy_items) >= slots_needed:
                 break
 
     warning = ""
     if regime and str(regime.get("light", "")).upper() == "RED":
-        warning = "【红灯避险提示】当前 MA20 处于红灯状态：建议优先空仓/降仓，暂缓执行下方补买清单！"
-    elif regime and str(regime.get("light", "")).upper() == "YELLOW":
-        warning = "【黄灯谨慎提示】本股票池仍在 20 日均线下方：建议半仓/轻仓，谨慎补买。"
+        warning = "【红灯避险提示】当前 MA20 处于红灯状态（目标仓位 0%）：建议空仓观望，暂缓执行下方补买清单！"
+    elif regime and str(regime.get("light", "")).upper() in {"YELLOW", "GREEN_CAUTIOUS"} and target_exposure < 1.0:
+        warning = f"【半仓谨慎提示】当前 MA20 建议目标仓位 {target_exposure * 100:.0f}%：下方建议股数已按 {target_exposure * 100:.0f}% 仓位自动折算为 100 股整数手。"
 
     target_portfolio = [x["symbol"] for x in keep_items] + [x["symbol"] for x in buy_items]
     return {
         "buy_k": int(buy_k),
         "hold_rank": int(hold_rank),
         "max_per_group": int(max_per_group),
+        "min_price": min_price,
+        "min_avg_amount_20d": min_avg_amount_20d,
+        "capital": float(capital),
+        "target_exposure": target_exposure,
+        "per_stock_budget_full": round(per_stock_full, 2),
+        "per_stock_budget_suggested": round(per_stock_suggested, 2),
         "current_holdings_count": len(norm_holdings),
         "keep": keep_items,
         "sell": sell_items,
@@ -484,21 +534,43 @@ def build_rebalance_plan(
     }
 
 
-def _md_table(items: list[dict[str, Any]], empty_text: str) -> list[str]:
+def _md_table(items: list[dict[str, Any]], empty_text: str, *, show_sizing: bool = False) -> list[str]:
     if not items:
         return [empty_text, ""]
+    if show_sizing:
+        lines = [
+            "| 股票代码 | 所属组 | 可交易排名 | 综合分 | 预测涨幅(%) | 最新价 | 20日均额(万) | 建议买股(手) | 预估金额(元) | 满仓参考(股) | 风控标记 |",
+            "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |",
+        ]
+        for it in items:
+            t_rk = "-" if it["tradable_rank"] is None else str(it["tradable_rank"])
+            f_sc = "-" if it["final_score"] is None else f"{it['final_score']:.4f}"
+            e_rt = "-" if it["expected_return"] is None else f"{it['expected_return']:+.2f}%"
+            lp = "-" if it["last_price"] is None else f"{it['last_price']:.2f}"
+            amt_w = "-" if it.get("avg_amount_20d_wan") is None else f"{it['avg_amount_20d_wan']:,.0f}"
+            s_sh = "-" if it.get("suggested_shares") is None else f"{it['suggested_shares']:,} ({it['suggested_lots']}手)"
+            s_amt = "-" if it.get("suggested_amount") is None else f"{it['suggested_amount']:,.0f}"
+            f_sh = "-" if it.get("full_shares") is None else f"{it['full_shares']:,}"
+            rf = it["risk_flags"] or "正常"
+            lines.append(
+                f"| `{it['symbol']}` | {it['best_group'] or '-'} | {t_rk} | {f_sc} | {e_rt} | {lp} | {amt_w} | **{s_sh}** | {s_amt} | {f_sh} | {rf} |"
+            )
+        lines.append("")
+        return lines
+
     lines = [
-        "| 股票代码 | 所属组 | 可交易排名 | 综合分 | 预测涨幅(%) | 最新收盘价 | 风控标记 | 说明 |",
-        "| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |",
+        "| 股票代码 | 所属组 | 可交易排名 | 综合分 | 预测涨幅(%) | 最新价 | 20日均额(万) | 风控标记 | 说明 |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- |",
     ]
     for it in items:
         t_rk = "-" if it["tradable_rank"] is None else str(it["tradable_rank"])
         f_sc = "-" if it["final_score"] is None else f"{it['final_score']:.4f}"
         e_rt = "-" if it["expected_return"] is None else f"{it['expected_return']:+.2f}%"
         lp = "-" if it["last_price"] is None else f"{it['last_price']:.2f}"
+        amt_w = "-" if it.get("avg_amount_20d_wan") is None else f"{it['avg_amount_20d_wan']:,.0f}"
         rf = it["risk_flags"] or "正常"
         lines.append(
-            f"| `{it['symbol']}` | {it['best_group'] or '-'} | {t_rk} | {f_sc} | {e_rt} | {lp} | {rf} | {it['reason']} |"
+            f"| `{it['symbol']}` | {it['best_group'] or '-'} | {t_rk} | {f_sc} | {e_rt} | {lp} | {amt_w} | {rf} | {it['reason']} |"
         )
     lines.append("")
     return lines
@@ -599,9 +671,20 @@ def render_daily_report_md(
         buy_k = rebalance_plan["buy_k"]
         hold_rk = rebalance_plan["hold_rank"]
         mpg = rebalance_plan["max_per_group"]
+        cap_wan = float(rebalance_plan.get("capital", 1_000_000.0)) / 10_000.0
+        exp_pct = float(rebalance_plan.get("target_exposure", 1.0)) * 100.0
+        min_px = rebalance_plan.get("min_price")
+        min_amt_wan = (
+            float(rebalance_plan["min_avg_amount_20d"]) / 10_000.0
+            if rebalance_plan.get("min_avg_amount_20d")
+            else 0.0
+        )
+        per_sugg = float(rebalance_plan.get("per_stock_budget_suggested", 0.0))
         lines.extend(
             [
-                f"## 二、持仓缓冲调仓清单（{buy_k}买{hold_rk}卖 · 风控过滤 · 每组限 {mpg} 只）",
+                f"## 二、持仓缓冲调仓清单（{buy_k}买{hold_rk}卖 · 限组 {mpg} · 股价≥{min_px or 0:.0f}元 · 20日均额≥{min_amt_wan:,.0f}万）",
+                "",
+                f"- 账户配置：总资金 **{cap_wan:,.0f} 万** | 当前红绿灯目标仓位 **{exp_pct:.0f}%** | 单票建议预算 **{per_sugg:,.0f} 元**（按 100 股整数手自动折算）",
                 "",
             ]
         )
@@ -609,9 +692,9 @@ def render_daily_report_md(
             lines.extend([f"> ⚠️ **{rebalance_plan['regime_override_warning']}**", ""])
 
         if rebalance_plan["current_holdings_count"] == 0:
-            lines.append("未传入当前持仓文件（`--holdings-file`），以下为**空仓建仓推荐 Top 10 清单**：")
+            lines.append(f"未传入当前持仓文件（`--holdings-file`），以下为**空仓建仓推荐 Top {buy_k} 清单**：")
             lines.append("")
-            lines.extend(_md_table(rebalance_plan["buy"], "暂无满足条件的可交易候选。"))
+            lines.extend(_md_table(rebalance_plan["buy"], "暂无满足条件的可交易候选。", show_sizing=True))
         else:
             lines.append(
                 f"当前持仓 **{rebalance_plan['current_holdings_count']}** 只 → "
@@ -624,9 +707,9 @@ def render_daily_report_md(
             lines.append(f"### 2. 继续持有（保留在缓冲前 {hold_rk} 名内）")
             lines.append("")
             lines.extend(_md_table(rebalance_plan["keep"], "无继续持有的仓位。"))
-            lines.append("### 3. 建议补买（次日开盘补齐目标仓位）")
+            lines.append("### 3. 建议补买（次日开盘按整数手补齐目标仓位）")
             lines.append("")
-            lines.extend(_md_table(rebalance_plan["buy"], "仓位已满，无需补买。"))
+            lines.extend(_md_table(rebalance_plan["buy"], "仓位已满，无需补买。", show_sizing=True))
 
         if rebalance_plan["target_portfolio"]:
             codes_str = ", ".join(f"`{c}`" for c in rebalance_plan["target_portfolio"])

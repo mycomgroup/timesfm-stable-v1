@@ -380,5 +380,91 @@ class LiveLoopTests(unittest.TestCase):
         self.assertEqual([x["symbol"] for x in plan2["keep"]], ["000002"])
         self.assertEqual([x["symbol"] for x in plan2["buy"]], ["000001"])
 
+    def test_liquidity_floor_and_100w_integer_lot_sizing(self) -> None:
+        from timesfm_stable_v1.advisory import build_rebalance_plan, build_regime_advisory, render_daily_report_md
+
+        rows = [
+            # Rank 1: thin turnover 4.5M CNY (< 30M) -> MUST be filtered out of buys
+            {"symbol": "000011", "best_group": "g1", "final_score": 0.99, "expected_return": 3.5, "last_price": 10.0, "avg_amount_20d": 4_500_000.0, "last_history_date": "2026-04-20", "last_volume": 10000.0, "last_pct_chg": 1.0, "is_one_word_bar": False},
+            # Rank 2: liquid 50M CNY, price 12.34 -> 100W/10 = 100,000 => 8,100 shares (81 lots) at GREEN, 4,000 shares (40 lots) at YELLOW
+            {"symbol": "000012", "best_group": "g1", "final_score": 0.95, "expected_return": 2.8, "last_price": 12.34, "avg_amount_20d": 50_000_000.0, "last_history_date": "2026-04-20", "last_volume": 50000.0, "last_pct_chg": 1.2, "is_one_word_bar": False},
+            # Rank 3: liquid 80M CNY, price 25.00 -> 100W/10 = 100,000 => 4,000 shares (40 lots) at GREEN, 2,000 shares (20 lots) at YELLOW
+            {"symbol": "000013", "best_group": "g2", "final_score": 0.90, "expected_return": 2.2, "last_price": 25.0, "avg_amount_20d": 80_000_000.0, "last_history_date": "2026-04-20", "last_volume": 40000.0, "last_pct_chg": 0.8, "is_one_word_bar": False},
+        ]
+        tagged = tag_risk_flags(pd.DataFrame(rows), data_cutoff_date="2026-04-20")
+
+        reg_green = build_regime_advisory({"status": "GREEN"}, {"status": "GREEN", "symbol": "sh000906"})
+        plan_g = build_rebalance_plan(
+            tagged,
+            holdings=[],
+            buy_k=10,
+            hold_rank=30,
+            max_per_group=2,
+            regime=reg_green,
+            min_price=5.0,
+            min_avg_amount_20d=30_000_000.0,
+            capital=1_000_000.0,
+        )
+        self.assertEqual([x["symbol"] for x in plan_g["buy"]], ["000012", "000013"])
+        b0, b1 = plan_g["buy"]
+        self.assertEqual(b0["suggested_shares"], 8100)
+        self.assertEqual(b0["suggested_lots"], 81)
+        self.assertEqual(b0["full_shares"], 8100)
+        self.assertAlmostEqual(b0["suggested_amount"], 8100 * 12.34, places=2)
+        self.assertAlmostEqual(b0["avg_amount_20d_wan"], 5000.0, places=1)
+        self.assertEqual(b1["suggested_shares"], 4000)
+        self.assertEqual(b1["suggested_lots"], 40)
+
+        # YELLOW -> 50% exposure (50,000 per stock)
+        reg_yellow = build_regime_advisory({"status": "RED"}, {"status": "GREEN", "symbol": "sh000906"})
+        plan_y = build_rebalance_plan(
+            tagged,
+            holdings=[],
+            buy_k=10,
+            hold_rank=30,
+            max_per_group=2,
+            regime=reg_yellow,
+            min_price=5.0,
+            min_avg_amount_20d=30_000_000.0,
+            capital=1_000_000.0,
+        )
+        self.assertEqual(plan_y["buy"][0]["suggested_shares"], 4000)
+        self.assertEqual(plan_y["buy"][0]["full_shares"], 8100)
+        self.assertEqual(plan_y["buy"][1]["suggested_shares"], 2000)
+        self.assertIn("50%", plan_y["regime_override_warning"])
+
+        # RED -> 0% exposure (0 shares suggested, full_shares kept for reference)
+        reg_red = build_regime_advisory({"status": "RED"}, {"status": "RED", "symbol": "sh000906"})
+        plan_r = build_rebalance_plan(
+            tagged,
+            holdings=[],
+            buy_k=10,
+            hold_rank=30,
+            max_per_group=2,
+            regime=reg_red,
+            min_price=5.0,
+            min_avg_amount_20d=30_000_000.0,
+            capital=1_000_000.0,
+        )
+        self.assertEqual(plan_r["buy"][0]["suggested_shares"], 0)
+        self.assertEqual(plan_r["buy"][0]["suggested_lots"], 0)
+        self.assertEqual(plan_r["buy"][0]["full_shares"], 8100)
+
+        # Graceful fallback when avg_amount_20d column is missing -> should not drop all rows
+        no_amt = tagged.drop(columns=["avg_amount_20d"])
+        plan_no_amt = build_rebalance_plan(no_amt, holdings=[], buy_k=10, min_avg_amount_20d=30_000_000.0, capital=1_000_000.0)
+        self.assertEqual([x["symbol"] for x in plan_no_amt["buy"]], ["000011", "000012", "000013"])
+
+        # Markdown report renders integer-lot sizing table cleanly
+        md = render_daily_report_md(
+            summary={"run_name": "lot_test", "data_cutoff_date": "2026-04-20", "provider": "duckdb", "unique_symbols": 3, "stale_symbols_count": 0},
+            regime=reg_yellow,
+            rebalance_plan=plan_y,
+            top_candidates=tagged,
+        )
+        self.assertIn("建议买股(手)", md)
+        self.assertIn("4,000 (40手)", md)
+        self.assertIn("5,000", md)
+
 
 
