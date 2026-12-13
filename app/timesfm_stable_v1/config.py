@@ -257,7 +257,7 @@ def build_runtime_config(args: Any, project_root: Path | None = None, config_pat
         if getattr(args, "context_length", None) is not None
         else prod.default_context_length,
         akshare_adjust=str(getattr(args, "akshare_adjust", None) or prod.default_akshare_adjust),
-        model_dir=(root / prod.model_dir).resolve() if getattr(args, "model_dir", None) is None else Path(args.model_dir).resolve(),
+        model_dir=Path(getattr(args, "model_dir", None) or os.environ.get("MODEL_DIR") or (root / prod.model_dir)).expanduser().resolve(),
         runs_dir=(root / prod.runs_dir).resolve(),
         latest_dir=(root / prod.latest_dir).resolve(),
         logs_dir=(root / prod.logs_dir).resolve(),

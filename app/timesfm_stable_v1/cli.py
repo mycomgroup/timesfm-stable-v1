@@ -100,10 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor_parser = subparsers.add_parser("doctor", help="validate project health")
     doctor_parser.add_argument("--json", action="store_true")
+    doctor_parser.add_argument("--model-dir", default=None, help="override local TimesFM model directory")
     return parser
 
 
-def _runtime_environment_errors() -> list[str]:
+def _runtime_environment_errors(model_dir: str | None = None) -> list[str]:
     errors: list[str] = []
     if sys.version_info < (3, 10):
         version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
@@ -117,7 +118,7 @@ def _runtime_environment_errors() -> list[str]:
         return errors
 
     try:
-        加载模型(None)
+        加载模型(model_dir)
     except Exception as exc:
         errors.append(f"TimesFM model load failed: {exc}")
     return errors
@@ -127,7 +128,7 @@ def run_doctor(args: argparse.Namespace) -> int:
     config_path = Path(args.config).resolve() if getattr(args, "config", None) else None
     cfg = build_runtime_config(args, get_project_root(), config_path=config_path)
     errors = validate_runtime_artifacts(cfg)
-    errors.extend(_runtime_environment_errors())
+    errors.extend(_runtime_environment_errors(str(cfg.model_dir)))
     payload = {
         "project_root": str(cfg.project_root),
         "stable_version": cfg.stable_version,

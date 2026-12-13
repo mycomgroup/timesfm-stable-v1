@@ -10,7 +10,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 export STABLE_V1_ROOT="${ROOT_DIR}"
-export PYTHONPATH="${ROOT_DIR}/app"
+export PYTHONPATH="${ROOT_DIR}/app${PYTHONPATH:+:${PYTHONPATH}}"
 
 DEFAULT_HOLDINGS="${ROOT_DIR}/configs/holdings.txt"
 if [ -z "${HOLDINGS_FILE:-}" ] && [ -f "${DEFAULT_HOLDINGS}" ]; then

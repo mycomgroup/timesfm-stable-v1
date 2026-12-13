@@ -251,12 +251,16 @@ def load_from_duckdb(req: DataRequest) -> pd.DataFrame:
     db_symbol = normalize_symbol(req.symbol, "db")
     con = duckdb.connect(req.duckdb_path, read_only=True)
     try:
+        cols_meta = {r[0].lower() for r in con.execute("DESCRIBE daily_data").fetchall()}
+        select_cols = ["date", "open", "high", "low", "close", "volume"]
+        if "amount" in cols_meta:
+            select_cols.append("amount")
         sql = (
-            "SELECT date, open, high, low, close, volume, amount FROM daily_data "
+            f"SELECT {', '.join(select_cols)} FROM daily_data "
             "WHERE symbol = ? AND close > 0 AND volume > 0"
         )
         params: list[object] = [db_symbol]
-        if req.akshare_adjust:
+        if req.akshare_adjust and "adjust" in cols_meta:
             sql += " AND adjust = ?"
             params.append(req.akshare_adjust)
         if req.start:

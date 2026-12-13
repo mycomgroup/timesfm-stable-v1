@@ -136,7 +136,7 @@ def _estimate_avg_amount_20d(df: pd.DataFrame) -> float:
     if "close" in tail.columns and "volume" in tail.columns:
         cl = pd.to_numeric(tail["close"], errors="coerce")
         vol = pd.to_numeric(tail["volume"], errors="coerce")
-        est = (cl * vol * 100.0).dropna()
+        est = (cl * vol).dropna()
         if not est.empty:
             return float(est.mean())
     return 0.0

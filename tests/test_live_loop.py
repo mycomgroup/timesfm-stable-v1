@@ -466,5 +466,63 @@ class LiveLoopTests(unittest.TestCase):
         self.assertIn("4,000 (40手)", md)
         self.assertIn("5,000", md)
 
+    def test_rebalance_plan_excludes_nonpositive_buys_star200_and_unaffordable_slots(self) -> None:
+        from timesfm_stable_v1.advisory import build_rebalance_plan, build_regime_advisory
 
+        rows = [
+            # Negative expected_return held stock -> kept if within global hold_rank, NEVER bought as new entry
+            {"symbol": "000001", "best_group": "g1", "final_score": 0.99, "expected_return": -1.5, "last_price": 12.0, "avg_amount_20d": 5e8, "last_history_date": "2026-12-11", "last_volume": 1e6, "last_pct_chg": -0.5, "is_one_word_bar": False},
+            # Negative expected_return non-held stock -> MUST NOT be bought
+            {"symbol": "000002", "best_group": "g1", "final_score": 0.98, "expected_return": -0.2, "last_price": 10.0, "avg_amount_20d": 5e8, "last_history_date": "2026-12-11", "last_volume": 1e6, "last_pct_chg": 0.1, "is_one_word_bar": False},
+            # STAR 688xxx at 300 RMB under 50k half-position budget -> only 166 shares (< 200 min) -> skipped as unaffordable
+            {"symbol": "688001", "best_group": "g2", "final_score": 0.97, "expected_return": 3.0, "last_price": 300.0, "avg_amount_20d": 5e8, "last_history_date": "2026-12-11", "last_volume": 1e6, "last_pct_chg": 1.0, "is_one_word_bar": False},
+            # High-price 600519 at 1542 RMB under 50k/100k budget -> 0 lots -> skipped as unaffordable
+            {"symbol": "600519", "best_group": "g2", "final_score": 0.96, "expected_return": 2.5, "last_price": 1542.0, "avg_amount_20d": 7e9, "last_history_date": "2026-12-11", "last_volume": 4e6, "last_pct_chg": 0.5, "is_one_word_bar": False},
+            # STAR 688xxx at 200 RMB under 50k budget -> 200 shares (2 lots) -> valid STAR buy
+            {"symbol": "688002", "best_group": "g3", "final_score": 0.95, "expected_return": 2.0, "last_price": 200.0, "avg_amount_20d": 5e8, "last_history_date": "2026-12-11", "last_volume": 1e6, "last_pct_chg": 1.0, "is_one_word_bar": False},
+            # Normal valid buy
+            {"symbol": "000003", "best_group": "g4", "final_score": 0.90, "expected_return": 1.8, "last_price": 20.0, "avg_amount_20d": 5e8, "last_history_date": "2026-12-11", "last_volume": 1e6, "last_pct_chg": 1.0, "is_one_word_bar": False},
+        ]
+        tagged = tag_risk_flags(pd.DataFrame(rows), data_cutoff_date="2026-12-11")
+        reg_yellow = build_regime_advisory({"status": "RED"}, {"status": "GREEN", "symbol": "sh000906"})
+        plan = build_rebalance_plan(
+            tagged,
+            holdings=["000001"],
+            buy_k=10,
+            hold_rank=30,
+            max_per_group=2,
+            regime=reg_yellow,
+            min_price=5.0,
+            min_avg_amount_20d=30_000_000.0,
+            capital=1_000_000.0,
+        )
+        # Held 000001 kept (global_rank=1 <= 30)
+        self.assertEqual([x["symbol"] for x in plan["keep"]], ["000001"])
+        # Only positive & affordable buys selected (000002 negative skipped; 688001 & 600519 unaffordable skipped)
+        self.assertEqual([x["symbol"] for x in plan["buy"]], ["688002", "000003"])
+        self.assertEqual(plan["skipped_unaffordable"], ["688001", "600519"])
+        self.assertEqual(plan["buy"][0]["suggested_shares"], 200)
+        self.assertEqual(plan["buy"][1]["suggested_shares"], 2500)
+
+    def test_estimate_avg_amount_20d_no_100x_inflation_and_duckdb_schema_compat(self) -> None:
+        import duckdb
+        from timesfm_stable_v1.prediction import _estimate_avg_amount_20d
+        from timesfm_stable_v1.providers import DataRequest, load_from_duckdb
+
+        # Share-denominated volume fallback must NOT multiply by 100
+        df_no_amt = pd.DataFrame({"close": [1542.0] * 20, "volume": [4_968_462.0] * 20})
+        est = _estimate_avg_amount_20d(df_no_amt)
+        self.assertAlmostEqual(est, 1542.0 * 4_968_462.0, places=1)
+
+        # DuckDB table without amount/adjust columns loads cleanly
+        with tempfile.TemporaryDirectory(prefix="duck_schema_") as td:
+            db_path = Path(td) / "minimal.duckdb"
+            con = duckdb.connect(str(db_path))
+            con.execute("CREATE TABLE daily_data (symbol VARCHAR, date DATE, open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, volume DOUBLE)")
+            con.execute("INSERT INTO daily_data VALUES ('sh600519', DATE '2026-12-10', 1530, 1550, 1525, 1540, 4000000)")
+            con.execute("INSERT INTO daily_data VALUES ('sh600519', DATE '2026-12-11', 1540, 1555, 1535, 1542, 4968462)")
+            con.close()
+            df = load_from_duckdb(DataRequest(provider="duckdb", symbol="600519", duckdb_path=str(db_path), akshare_adjust="qfq", kline=True))
+            self.assertEqual(len(df), 2)
+            self.assertAlmostEqual(float(df["close"].iloc[-1]), 1542.0)
 
