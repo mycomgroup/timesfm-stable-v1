@@ -526,3 +526,70 @@ class LiveLoopTests(unittest.TestCase):
             self.assertEqual(len(df), 2)
             self.assertAlmostEqual(float(df["close"].iloc[-1]), 1542.0)
 
+    def test_features_sanitize_nan_ohlcv(self) -> None:
+        import numpy as np
+        from timesfm_stable_v1.features import FeatureExtractor, get_feature_names
+
+        ctx = np.linspace(10.0, 12.0, 35, dtype=np.float32)
+        ohlcv = np.column_stack([ctx, ctx * 1.01, ctx * 0.99, ctx, np.full(35, 1000.0, dtype=np.float32)])
+        ohlcv[-1, 4] = np.nan  # corrupted latest volume
+        feats = FeatureExtractor.compute(ctx, 12.1, ohlcv_context=ohlcv, feature_names=get_feature_names("full"))
+        self.assertTrue(np.all(np.isfinite(feats)))
+
+    def test_risk_filter_does_not_fallback_when_all_untradable(self) -> None:
+        rows = [
+            {"symbol": "000001", "best_group": "g1", "final_score": 0.95, "expected_return": 3.0, "last_history_date": "2026-12-11", "last_volume": 0.0, "last_pct_chg": 0.0, "is_one_word_bar": False},
+            {"symbol": "000002", "best_group": "g1", "final_score": 0.90, "expected_return": 2.0, "last_history_date": "2026-12-11", "last_volume": 1000.0, "last_pct_chg": 10.0, "is_one_word_bar": True},
+        ]
+        tagged = tag_risk_flags(pd.DataFrame(rows), data_cutoff_date="2026-12-11")
+        filtered = select_candidates_with_risk(tagged, top_k=5, risk_mode="filter")
+        self.assertTrue(filtered.empty)
+
+    def test_pool_ma20_clips_split_outlier_and_matches_portfolio_ew(self) -> None:
+        from timesfm_stable_v1.advisory import compute_pool_ma20_signal
+        from timesfm_stable_v1.portfolio import compute_equal_weight_series
+
+        dates = pd.date_range("2026-10-01", periods=30, freq="B")
+        s1 = pd.Series([10.0 * (1.005 ** i) for i in range(30)], index=dates)
+        s2 = pd.Series([20.0] * 15 + [200.0] * 15, index=dates)  # 10x corrupted split jump
+        sig = compute_pool_ma20_signal({"000001": s1, "000002": s2}, window=20)
+        ew_df = compute_equal_weight_series({"000001": s1, "000002": s2})
+        self.assertEqual(sig["status"], "GREEN")
+        # Clipped EW NAV should stay well below 2.0 (unclipped 10x jump would push NAV > 5.0)
+        self.assertLess(sig["nav"], 2.0)
+        self.assertAlmostEqual(sig["nav"] * 1000.0, float(ew_df["close"].iloc[-1]), places=2)
+
+    def test_bse_920_symbol_routing(self) -> None:
+        from timesfm_stable_v1.providers import _to_eastmoney_secid, normalize_symbol
+
+        self.assertEqual(normalize_symbol("920001", "akshare"), "bj920001")
+        self.assertEqual(normalize_symbol("920001", "tushare"), "920001.BJ")
+        self.assertEqual(_to_eastmoney_secid("920001"), "0.920001")
+        self.assertEqual(_to_eastmoney_secid("900901"), "1.900901")
+
+    def test_eval_live_handles_nan_last_history_date(self) -> None:
+        import duckdb
+        from timesfm_stable_v1.eval_live import evaluate_live_runs
+
+        with tempfile.TemporaryDirectory(prefix="eval_nan_date_") as td:
+            root_d = Path(td)
+            db_path = root_d / "market.duckdb"
+            con = duckdb.connect(str(db_path))
+            con.execute("CREATE TABLE daily_data (symbol VARCHAR, date DATE, open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, volume DOUBLE)")
+            con.execute("INSERT INTO daily_data VALUES ('sh600519', DATE '2026-12-10', 100, 101, 99, 100, 10000)")
+            con.execute("INSERT INTO daily_data VALUES ('sh600519', DATE '2026-12-11', 100, 106, 100, 105, 10000)")
+            con.close()
+
+            run_d = root_d / "runs" / "20261210_180000"
+            run_d.mkdir(parents=True)
+            pd.DataFrame([{"symbol": "600519", "expected_return": 2.0, "last_history_date": float("nan")}]).to_csv(
+                run_d / "top_candidates.csv", index=False
+            )
+            (run_d / "summary.json").write_text(
+                json.dumps({"run_name": "20261210_180000", "horizon": 1, "data_cutoff_date": "2026-12-10"}),
+                encoding="utf-8",
+            )
+            detail_df, _, _, summary = evaluate_live_runs(root_d / "runs", provider="duckdb", market_duckdb=str(db_path))
+            self.assertEqual(summary["matured_rows"], 1)
+            self.assertAlmostEqual(float(detail_df["actual_return"].iloc[0]), 5.0, places=3)
+

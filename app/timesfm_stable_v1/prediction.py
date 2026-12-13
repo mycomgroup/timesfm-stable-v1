@@ -441,9 +441,7 @@ def run_prediction(
     ).reset_index(drop=True)
     selection_source = all_predictions
     if (cfg.risk_mode or "tag_only").strip().lower() == "filter" and "tradable" in all_predictions.columns:
-        tradable_only = all_predictions[all_predictions["tradable"] == True].copy()  # noqa: E712
-        if not tradable_only.empty:
-            selection_source = tradable_only
+        selection_source = all_predictions[all_predictions["tradable"] == True].copy()  # noqa: E712
     top_candidates = select_top_candidates(
         selection_source,
         cfg.top_k,

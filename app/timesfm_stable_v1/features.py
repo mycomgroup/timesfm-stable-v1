@@ -172,6 +172,8 @@ def generate_features_dict(
     out_dict = {}
     for k in keys:
         val = feats.get(k, 0.0)
+        if val is None or not np.isfinite(val):
+            val = 0.0
         out_dict[k] = float(np.clip(val, -1e6, 1e6))
     return out_dict
 

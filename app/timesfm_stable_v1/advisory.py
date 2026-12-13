@@ -57,13 +57,16 @@ def compute_pool_ma20_signal(
             "window": int(window),
         }
 
-    close_df = pd.DataFrame(cleaned).sort_index().ffill()
-    pct_df = close_df.pct_change().replace([np.inf, -np.inf], np.nan)
-    daily_ret = pct_df.mean(axis=1).dropna()
+    ret_series = [
+        ser.pct_change().replace([np.inf, -np.inf], np.nan).clip(-0.22, 0.22).rename(sym)
+        for sym, ser in cleaned.items()
+    ]
+    pct_df = pd.concat(ret_series, axis=1).sort_index()
+    daily_ret = pct_df.mean(axis=1, skipna=True).dropna()
     if len(daily_ret) < min_periods:
         return {
             "status": "UNKNOWN",
-            "as_of_date": str(close_df.index[-1].date()) if len(close_df) else "",
+            "as_of_date": str(pct_df.index[-1].date()) if len(pct_df) else "",
             "nav": None,
             "ma20": None,
             "diff_pct": None,
@@ -86,7 +89,7 @@ def compute_pool_ma20_signal(
             "window": int(window),
         }
     diff_pct = (latest_nav / latest_ma - 1.0) * 100.0
-    status = "GREEN" if latest_nav > latest_ma else "RED"
+    status = "GREEN" if latest_nav >= latest_ma else "RED"
     return {
         "status": status,
         "as_of_date": str(nav.index[-1].date()),

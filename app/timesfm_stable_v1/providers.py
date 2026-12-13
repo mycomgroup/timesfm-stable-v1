@@ -53,7 +53,7 @@ def normalize_symbol(symbol: str, target: str) -> str:
             return "sh" + pure_code
         if pure_code.startswith(("0", "3")):
             return "sz" + pure_code
-        if pure_code.startswith(("4", "8")):
+        if pure_code.startswith(("4", "8", "92")):
             return "bj" + pure_code
         return pure_code
 
@@ -65,7 +65,7 @@ def normalize_symbol(symbol: str, target: str) -> str:
             return f"{pure_code}.SH"
         if pure_code.startswith(("0", "3")):
             return f"{pure_code}.SZ"
-        if pure_code.startswith(("4", "8")):
+        if pure_code.startswith(("4", "8", "92")):
             return f"{pure_code}.BJ"
         return pure_code
 
@@ -443,7 +443,7 @@ def _to_eastmoney_secid(symbol: str, is_index: bool = False) -> str:
         if s.startswith("sz") or digits.startswith("399"):
             return f"0.{digits}"
         return f"1.{digits}"
-    if s.startswith("sh") or digits.startswith(("5", "6", "9")):
+    if s.startswith("sh") or (digits.startswith(("5", "6", "9")) and not digits.startswith("92")):
         return f"1.{digits}"
     return f"0.{digits}"
 

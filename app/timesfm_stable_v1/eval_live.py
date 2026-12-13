@@ -193,7 +193,8 @@ def evaluate_live_runs(
 
         for rank_idx, row in enumerate(top_df.to_dict(orient="records"), start=1):
             sym = _normalize_symbol(row.get("symbol", ""))
-            decision_date = str(row.get("last_history_date") or cutoff_date)
+            raw_lhd = row.get("last_history_date")
+            decision_date = str(raw_lhd).strip() if pd.notna(raw_lhd) and str(raw_lhd).strip() else cutoff_date
             price_df = _load_close_series(
                 symbol=sym,
                 provider=provider,
