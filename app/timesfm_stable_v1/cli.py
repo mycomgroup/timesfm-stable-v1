@@ -258,8 +258,12 @@ def run_live(args: argparse.Namespace) -> int:
     write_csv(group_summary, run_dir / "group_run_summary.csv")
     write_csv(failed_symbols, run_dir / "failed_symbols.csv")
 
-    data_cutoff_date = str(all_predictions["last_history_date"].max())
-    stale_symbols_count = int((all_predictions["last_history_date"].astype(str) < data_cutoff_date).sum())
+    valid_history_dates = all_predictions["last_history_date"].dropna().astype(str)
+    data_cutoff_date = str(valid_history_dates.max()) if not valid_history_dates.empty else (cfg.end or "")
+    data_cutoff_date_min = str(valid_history_dates.min()) if not valid_history_dates.empty else ""
+    stale_symbols_count = int(
+        (all_predictions["last_history_date"].isna() | (all_predictions["last_history_date"].astype(str) < data_cutoff_date)).sum()
+    ) if data_cutoff_date else 0
     if stale_symbols_count > 0:
         logger.warning(
             "data freshness notice: %s/%s rows have last_history_date < %s (possibly suspended or lagged)",
@@ -403,7 +407,7 @@ def run_live(args: argparse.Namespace) -> int:
         "failed_symbols_count": int(len(failed_symbols)),
         "stale_symbols_count": stale_symbols_count,
         "data_cutoff_date": data_cutoff_date,
-        "data_cutoff_date_min": str(all_predictions["last_history_date"].min()),
+        "data_cutoff_date_min": data_cutoff_date_min,
         "requested_start_date": cfg.start,
         "requested_end_date": cfg.end,
         "akshare_adjust": cfg.akshare_adjust,

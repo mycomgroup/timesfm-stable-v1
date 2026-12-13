@@ -250,9 +250,9 @@ def update_tranche_portfolio(
             same_day_rerun = True
             step = prev_step
             active_slot = step % period
-            prev_weights = {
-                str(k): float(v) for k, v in (prev_state.get("prev_effective_weights") or prev_weights).items()
-            }
+            prev_eff = prev_state.get("prev_effective_weights")
+            if prev_eff is not None:
+                prev_weights = {str(k): float(v) for k, v in prev_eff.items()}
             if fresh_picks:
                 tranches[active_slot] = list(fresh_picks)
         else:

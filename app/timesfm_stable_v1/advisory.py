@@ -225,7 +225,7 @@ def compute_index_ma20_signal(
     diff_pct = (latest_close / latest_ma - 1.0) * 100.0 if latest_ma > 0 else 0.0
     return {
         "symbol": index_symbol,
-        "status": "GREEN" if latest_close > latest_ma else "RED",
+        "status": "GREEN" if latest_close >= latest_ma else "RED",
         "as_of_date": str(series.index[-1].date()),
         "close": round(latest_close, 2),
         "ma20": round(latest_ma, 2),
@@ -748,10 +748,11 @@ def render_daily_report_md(
                 "| :---: | :--- | :--- | :---: | :---: | :---: | :--- |",
             ]
         )
-        for idx, row in top_candidates.head(20).iterrows():
-            rf = str(row.get("risk_flags", "") or "正常")
+        for rank_num, row in enumerate(top_candidates.head(20).to_dict(orient="records"), start=1):
+            raw_rf = row.get("risk_flags")
+            rf = str(raw_rf).strip() if pd.notna(raw_rf) and str(raw_rf).strip() else "正常"
             lines.append(
-                f"| {idx + 1} | `{row['symbol']}` | {row.get('best_group', '-')} | "
+                f"| {rank_num} | `{row['symbol']}` | {row.get('best_group', '-')} | "
                 f"{float(row.get('final_score', 0.0)):.4f} | {float(row.get('expected_return', 0.0)):+.2f}% | "
                 f"{float(row.get('last_price', 0.0)):.2f} | {rf} |"
             )

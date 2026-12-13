@@ -618,3 +618,53 @@ class LiveLoopTests(unittest.TestCase):
         script_text = (Path(__file__).resolve().parents[1] / "scripts" / "freeze_artifacts.sh").read_text(encoding="utf-8")
         self.assertIn('manifest.json', script_text)
 
+
+    def test_akshare_adjust_empty_string_preserved_end_to_end(self) -> None:
+        from unittest.mock import patch
+        from timesfm_stable_v1.cli import build_parser
+        from timesfm_stable_v1.config import build_runtime_config
+        from timesfm_stable_v1.providers import DataRequest, load_from_eastmoney
+
+        args = build_parser().parse_args(["run-live", "--akshare-adjust", ""])
+        cfg = build_runtime_config(args, Path(__file__).resolve().parents[1])
+        self.assertEqual(cfg.akshare_adjust, "")
+
+        captured: dict[str, int] = {}
+
+        def _fake_kline(secid, beg="20200101", end="20991231", fqt=1, **kw):
+            captured["fqt"] = fqt
+            return ["2026-12-11,10.0,10.5,10.6,9.9,1000,1050000"]
+
+        with patch("timesfm_stable_v1.providers._fetch_eastmoney_kline", side_effect=_fake_kline):
+            load_from_eastmoney(DataRequest(provider="eastmoney", symbol="600519", akshare_adjust=""))
+        self.assertEqual(captured["fqt"], 0)
+
+        with patch("timesfm_stable_v1.providers._fetch_eastmoney_kline", side_effect=_fake_kline):
+            load_from_eastmoney(DataRequest(provider="eastmoney", symbol="600519"))
+        self.assertEqual(captured["fqt"], 1)
+
+    def test_index_ma20_uses_gte_boundary_and_report_handles_nan_flags_and_custom_index(self) -> None:
+        from unittest.mock import patch
+        from timesfm_stable_v1.advisory import compute_index_ma20_signal, render_daily_report_md
+
+        flat_dates = pd.date_range("2026-11-01", periods=25, freq="B").strftime("%Y-%m-%d").tolist()
+        flat_df = pd.DataFrame({"date": flat_dates, "close": [4000.0] * 25})
+        with patch("timesfm_stable_v1.providers.load_index_history", return_value=flat_df):
+            sig = compute_index_ma20_signal(index_symbol="sh000906", provider="akshare", window=20)
+        self.assertEqual(sig["status"], "GREEN")
+
+        top = pd.DataFrame(
+            [{"symbol": "600519", "best_group": "g1", "final_score": 0.9, "expected_return": 2.5, "last_price": 1500.0, "risk_flags": float("nan")}],
+            index=["custom_idx"],
+        )
+        regime = {"light": "GREEN", "action_hint": "ok", "pool_ma20": {}, "index_ma20": {}}
+        plan = {
+            "buy_k": 10, "hold_rank": 30, "max_per_group": 2, "min_price": 5.0,
+            "min_avg_amount_20d": 30_000_000.0, "capital": 1_000_000.0, "target_exposure": 1.0,
+            "per_stock_budget_suggested": 100_000.0, "current_holdings_count": 0,
+            "keep": [], "sell": [], "buy": [], "target_portfolio": [], "regime_override_warning": "",
+        }
+        md = render_daily_report_md({"data_cutoff_date": "2026-12-11"}, regime, plan, top)
+        self.assertIn("| 1 | `600519` |", md)
+        self.assertNotIn("| nan |", md)
+        self.assertIn("| 正常 |", md)

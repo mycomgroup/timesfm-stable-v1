@@ -237,5 +237,25 @@ class ZeroLeakageRetrainTests(unittest.TestCase):
             self.assertEqual(set(frames.keys()), {"600519", "000001"})
             self.assertEqual(len(frames["600519"]), 2)
 
+    def test_same_day_rerun_preserves_empty_prev_weights_on_cold_start(self) -> None:
+        timing = compute_timing_signal(
+            timing_mode="none", as_of_date="2026-04-10", ew_df=None, index_df=None
+        )
+        cands = pd.DataFrame([{"symbol": "600519", "best_group": "g1", "expected_return": 1.0, "last_price": 1500.0}])
+        state1, _, orders1, summary1 = update_tranche_portfolio(
+            prev_state=None, as_of_date="2026-04-10", top_candidates=cands, timing=timing, rebalance_period=5
+        )
+        self.assertEqual(summary1["n_buy_orders"], 1)
+        self.assertAlmostEqual(summary1["est_one_way_turnover"], 0.5, places=6)
+
+        state2, _, orders2, summary2 = update_tranche_portfolio(
+            prev_state=state1, as_of_date="2026-04-10", top_candidates=cands, timing=timing, rebalance_period=5
+        )
+        self.assertTrue(summary2["same_day_rerun"])
+        self.assertEqual(summary2["n_buy_orders"], 1)
+        self.assertAlmostEqual(summary2["est_one_way_turnover"], 0.5, places=6)
+        self.assertEqual(orders2["action"].tolist(), orders1["action"].tolist())
+        self.assertEqual(state2["prev_effective_weights"], {})
+
 if __name__ == "__main__":
     unittest.main()
