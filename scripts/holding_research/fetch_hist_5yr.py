@@ -59,7 +59,13 @@ def build_5yr_benchmarks(
     ]
     for secid, col in idx_specs:
         _name, klines = _fetch_kline(secid, beg="20201101", end="20261231")
-        idx_rows = [{"date": line.split(",")[0], "close": float(line.split(",")[2])} for line in klines]
+        idx_rows = [
+            {"date": parts[0], "close": float(parts[2])}
+            for line in klines
+            if len((parts := line.split(","))) >= 3
+        ]
+        if not idx_rows:
+            continue
         idf = pd.DataFrame(idx_rows).drop_duplicates(subset=["date"], keep="last").sort_values("date")
         s = idf.set_index("date")["close"]
         ret = s.pct_change()

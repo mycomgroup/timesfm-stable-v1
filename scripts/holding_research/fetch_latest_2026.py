@@ -189,7 +189,11 @@ def build_latest_benchmarks(
         idx_rows = []
         for line in klines:
             parts = line.split(",")
+            if len(parts) < 3:
+                continue
             idx_rows.append({"date": parts[0], "close": float(parts[2])})
+        if not idx_rows:
+            continue
         idf = pd.DataFrame(idx_rows).drop_duplicates(subset=["date"], keep="last").sort_values("date")
         s = idf.set_index("date")["close"]
         ret = s.pct_change()
