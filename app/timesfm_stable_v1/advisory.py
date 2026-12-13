@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 from typing import Any
 
@@ -322,14 +323,19 @@ def load_holdings_file(path: Path | None) -> list[str]:
                     _add(row.get(col, ""))
                 return symbols
 
+    full_code_re = re.compile(r"^(?:sh|sz|bj)?(\d{6})(?:\.(?:sh|sz|bj))?$", re.IGNORECASE)
+    short_code_re = re.compile(r"^\d{1,6}$")
     for raw_line in file_path.read_text(encoding="utf-8-sig").splitlines():
         line = raw_line.split("#", 1)[0].strip()
         if not line:
             continue
-        for token in line.replace(";", ",").replace("\t", ",").split(","):
-            tok = token.strip()
-            if tok and any(ch.isdigit() for ch in tok):
-                _add(tok)
+        tokens = [t.strip() for t in re.split(r"[,;\t\s]+", line) if t.strip()]
+        matched_6 = [m.group(1) for t in tokens if (m := full_code_re.match(t))]
+        if matched_6:
+            for code6 in matched_6:
+                _add(code6)
+        elif len(tokens) == 1 and short_code_re.match(tokens[0]):
+            _add(tokens[0])
     return symbols
 
 

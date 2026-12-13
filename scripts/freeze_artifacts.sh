@@ -18,6 +18,11 @@ mkdir -p "${TMP_DIR}/data/tasks" "${TMP_DIR}/data"
 cp -R "$(dirname "${CONFIG_JSON}")" "${TMP_DIR}/data/tasks/"
 cp -R "${BATCH_DIR}" "${TMP_DIR}/data/tasks/"
 cp -R "${GROUP_DEFINITIONS_DIR}" "${TMP_DIR}/data/"
+if [ -f "${TARGET_ROOT}/manifest.json" ]; then
+  cp "${TARGET_ROOT}/manifest.json" "${TMP_DIR}/manifest.json"
+else
+  echo "warning: ${TARGET_ROOT}/manifest.json not found; please create manifest.json before running doctor/run-live" >&2
+fi
 
 rm -rf "${TARGET_ROOT}"
 mkdir -p "${ROOT_DIR}/artifacts"

@@ -593,3 +593,28 @@ class LiveLoopTests(unittest.TestCase):
             self.assertEqual(summary["matured_rows"], 1)
             self.assertAlmostEqual(float(detail_df["actual_return"].iloc[0]), 5.0, places=3)
 
+    def test_load_holdings_file_ignores_share_counts_and_names(self) -> None:
+        from timesfm_stable_v1.advisory import load_holdings_file
+
+        with tempfile.TemporaryDirectory(prefix="hold_parse_") as td:
+            p = Path(td) / "holdings.txt"
+            p.write_text(
+                "# broker paste\n"
+                "600519 贵州茅台 100股\n"
+                "sh000001, 200\n"
+                "300750.SZ 500\n"
+                "1\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(load_holdings_file(p), ["600519", "000001", "300750", "000001"][:3])
+
+    def test_eval_live_cli_accepts_eastmoney_provider(self) -> None:
+        from timesfm_stable_v1.cli import build_parser
+
+        args = build_parser().parse_args(["eval-live", "--provider", "eastmoney"])
+        self.assertEqual(args.provider, "eastmoney")
+
+    def test_freeze_artifacts_script_preserves_manifest(self) -> None:
+        script_text = (Path(__file__).resolve().parents[1] / "scripts" / "freeze_artifacts.sh").read_text(encoding="utf-8")
+        self.assertIn('manifest.json', script_text)
+

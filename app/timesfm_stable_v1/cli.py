@@ -91,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     eval_parser = subparsers.add_parser("eval-live", help="backfill realized T+horizon returns for historical runs")
     eval_parser.add_argument("--runs-dir", default=None, help="directory containing historical run folders")
-    eval_parser.add_argument("--provider", choices=["akshare", "duckdb"], default="duckdb")
+    eval_parser.add_argument("--provider", choices=["akshare", "duckdb", "eastmoney"], default="duckdb")
     eval_parser.add_argument("--market-duckdb", default=None)
     eval_parser.add_argument("--akshare-adjust", choices=["", "qfq", "hfq"], default="qfq")
     eval_parser.add_argument("--profile-filter", default=None, help="optional substring filter on run/config name")
