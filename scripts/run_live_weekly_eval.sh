@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 export STABLE_V1_ROOT="${ROOT_DIR}"
-export PYTHONPATH="${ROOT_DIR}/app"
+export PYTHONPATH="${ROOT_DIR}/app${PYTHONPATH:+:${PYTHONPATH}}"
 
 RUN_NAME="${1:-${RUN_NAME:-weekly_eval_20260422_151230}}"
 ARTIFACT_ROOT="${ARTIFACT_ROOT:-${ROOT_DIR}/artifacts/weekly_eval_live/${RUN_NAME}}"

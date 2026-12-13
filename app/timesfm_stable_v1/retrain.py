@@ -150,14 +150,16 @@ def _load_symbol_frames(
     """Load daily OHLCV history up to `as_of_date` from parquet cache or live/duckdb provider."""
     if market_parquet is not None and market_parquet.exists():
         raw = pd.read_parquet(market_parquet)
-        raw = raw[raw["symbol"].isin(symbols)].copy()
+        norm_targets = {normalize_seed(s) for s in symbols}
+        raw = raw.assign(_norm_sym=raw["symbol"].map(normalize_seed))
+        raw = raw[raw["_norm_sym"].isin(norm_targets)].copy()
         raw["date"] = pd.to_datetime(raw["date"])
         raw = raw[(raw["date"] >= pd.Timestamp(start_date)) & (raw["date"] <= pd.Timestamp(as_of_date))]
         frames: dict[str, pd.DataFrame] = {}
-        for sym, g in raw.groupby("symbol", sort=False):
-            g = g.sort_values("date").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
+        for sym, g in raw.groupby("_norm_sym", sort=False):
+            g = g.drop(columns=["_norm_sym"]).sort_values("date").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
             if not g.empty:
-                frames[normalize_seed(sym)] = g
+                frames[str(sym)] = g
         return frames
 
     def _fetch_one(sym: str) -> tuple[str, pd.DataFrame | None]:

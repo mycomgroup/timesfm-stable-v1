@@ -201,5 +201,41 @@ class ZeroLeakageRetrainTests(unittest.TestCase):
             self.assertEqual(prod.timing_mode, "blend50_ma20")
 
 
+    def test_backward_date_refused_to_protect_live_state(self) -> None:
+        timing = compute_timing_signal(
+            timing_mode="none", as_of_date="2026-04-10", ew_df=None, index_df=None
+        )
+        cands = pd.DataFrame([{"symbol": "600519", "best_group": "g1", "expected_return": 1.0, "last_price": 1500.0}])
+        state1, _, _, _ = update_tranche_portfolio(
+            prev_state=None, as_of_date="2026-04-10", top_candidates=cands, timing=timing, rebalance_period=5
+        )
+        with self.assertRaises(ValueError):
+            update_tranche_portfolio(
+                prev_state=state1, as_of_date="2026-04-09", top_candidates=cands, timing=timing, rebalance_period=5
+            )
+
+    def test_retrain_load_symbol_frames_normalizes_parquet_symbols(self) -> None:
+        import tempfile
+        from timesfm_stable_v1.retrain import _load_symbol_frames
+
+        with tempfile.TemporaryDirectory(prefix="pq_norm_") as td:
+            pq_path = Path(td) / "market.parquet"
+            df = pd.DataFrame([
+                {"symbol": "sh600519", "date": "2026-12-10", "open": 1530.0, "high": 1550.0, "low": 1525.0, "close": 1540.0, "volume": 4e6},
+                {"symbol": "600519.SH", "date": "2026-12-11", "open": 1540.0, "high": 1555.0, "low": 1535.0, "close": 1542.0, "volume": 4.9e6},
+                {"symbol": "000001.SZ", "date": "2026-12-11", "open": 12.0, "high": 12.2, "low": 11.9, "close": 12.1, "volume": 1e8},
+            ])
+            df.to_parquet(pq_path, index=False)
+            frames = _load_symbol_frames(
+                ["600519", "000001"],
+                provider="duckdb",
+                start_date="2026-12-01",
+                as_of_date="2026-12-11",
+                market_duckdb=None,
+                market_parquet=pq_path,
+            )
+            self.assertEqual(set(frames.keys()), {"600519", "000001"})
+            self.assertEqual(len(frames["600519"]), 2)
+
 if __name__ == "__main__":
     unittest.main()

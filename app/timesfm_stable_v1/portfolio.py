@@ -240,6 +240,11 @@ def update_tranche_portfolio(
         prev_weights = {str(k): float(v) for k, v in (prev_state.get("effective_weights") or {}).items()}
         tranches = [list(tr) for tr in prev_state["tranches"]]
         prev_step = int(prev_state.get("step", 0))
+        if last_date and as_of_date < last_date:
+            raise ValueError(
+                f"portfolio state date regression refused: as_of_date={as_of_date} < last_date={last_date} "
+                "(use --dry-run-state or a separate state file for historical replays)"
+            )
         if as_of_date == last_date:
             # Idempotent re-run on the same trading date: keep step and prev_weights before today
             same_day_rerun = True
