@@ -33,24 +33,39 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(str(cfg.artifact_manifest).endswith("artifacts/frozen/manifest.json"))
 
     def test_build_runtime_config_resolves_duckdb_from_workspace_parent(self) -> None:
-        args = types.SimpleNamespace(
-            provider=None,
-            market_duckdb="data/market.duckdb",
-            index_duckdb="data/index_market.duckdb",
-            start=None,
-            end=None,
-            horizon=None,
-            top_k=None,
-            context_length=None,
-            akshare_adjust=None,
-            model_dir=None,
-            output_dir=None,
-        )
-        cfg = build_runtime_config(args)
-        self.assertTrue(Path(cfg.market_duckdb).exists())
-        self.assertTrue(Path(cfg.index_duckdb).exists())
-        self.assertTrue(str(cfg.market_duckdb).endswith("data/market.duckdb"))
-        self.assertTrue(str(cfg.index_duckdb).endswith("data/index_market.duckdb"))
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            (workspace / "data").mkdir(parents=True, exist_ok=True)
+            parent_market = workspace / "data" / "market.duckdb"
+            parent_index = workspace / "data" / "index_market.duckdb"
+            parent_market.write_bytes(b"")
+            parent_index.write_bytes(b"")
+
+            fake_project = workspace / "timesfm-stable-v1"
+            (fake_project / "configs").mkdir(parents=True, exist_ok=True)
+            prod_src = get_project_root() / "configs" / "production.yaml"
+            (fake_project / "configs" / "production.yaml").write_text(
+                prod_src.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+
+            args = types.SimpleNamespace(
+                provider=None,
+                market_duckdb="data/market.duckdb",
+                index_duckdb="data/index_market.duckdb",
+                start=None,
+                end=None,
+                horizon=None,
+                top_k=None,
+                context_length=None,
+                akshare_adjust=None,
+                model_dir=None,
+                output_dir=None,
+            )
+            cfg = build_runtime_config(args, project_root=fake_project)
+            self.assertEqual(Path(cfg.market_duckdb).resolve(), parent_market.resolve())
+            self.assertEqual(Path(cfg.index_duckdb).resolve(), parent_index.resolve())
 
     def test_weekly_eval_yaml_uses_portable_relative_paths(self) -> None:
         from timesfm_stable_v1.artifacts import validate_runtime_artifacts

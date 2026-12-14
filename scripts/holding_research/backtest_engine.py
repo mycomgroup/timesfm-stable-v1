@@ -479,9 +479,16 @@ def run_fixed_period_backtest(
                     # Then buy new / top-up underweight positions
                     needed_buys = []
                     for sym, grp in desired_list:
-                        cur_val = tranche_lots[tr_idx][sym].shares * tranche_lots[tr_idx][sym].last_mark_price if sym in tranche_lots[tr_idx] else 0.0
+                        already_held = sym in tranche_lots[tr_idx]
+                        cur_val = tranche_lots[tr_idx][sym].shares * tranche_lots[tr_idx][sym].last_mark_price if already_held else 0.0
                         diff = target_per_stock - cur_val
                         if diff > 1e-12:
+                            if already_held:
+                                ok, reason = market.can_buy(exec_date, sym, mode)
+                                if not ok:
+                                    if reason:
+                                        blocked_counts[reason] += 1
+                                    continue
                             needed_buys.append((sym, grp, diff))
                     total_need = sum(d for _, _, d in needed_buys)
                     scale = min(1.0, tranche_cash[tr_idx] / total_need) if total_need > 1e-12 else 0.0
@@ -647,9 +654,13 @@ def _vol_to_hold_days(market: MarketDataStore, signal_date: str, vol_scheme: str
         return 3 if v > 0.25 else (5 if v >= 0.15 else 8)
     if vol_scheme == "q120_2_5_8":
         q33, q67 = float(row["vol20_q33_120"]), float(row["vol20_q67_120"])
+        if np.isnan(q33) or np.isnan(q67):
+            return 5
         return 2 if v > q67 else (5 if v >= q33 else 8)
     if vol_scheme == "q252_3_5_8":
         q33, q67 = float(row["vol20_q33_252"]), float(row["vol20_q67_252"])
+        if np.isnan(q33) or np.isnan(q67):
+            return 5
         return 3 if v > q67 else (5 if v >= q33 else 8)
     raise ValueError(f"Unknown vol_scheme: {vol_scheme}")
 
@@ -681,6 +692,7 @@ def run_adaptive_backtest(
     blocked_pre_blind: dict[str, int] | None = None
     completed_holds: list[int] = []
     daily_rows: list[dict[str, Any]] = []
+    last_known_close: dict[str, float] = {}
 
     for t_idx, sig_date in enumerate(market.signal_dates):
         if blocked_pre_blind is None and sig_date >= SPLIT_BLIND_START:
@@ -691,10 +703,13 @@ def run_adaptive_backtest(
         exp_ret_map = sig_info["exp_ret_map"]
         target_exp = _get_target_exposure(market, sig_date, timing_index, below_ma20_exposure)
 
-        # 1. Mark existing holdings to execution price
+        # 1. Update strictly causal close cache (date <= sig_date) and mark existing holdings to execution price
         pre_shares: dict[str, float] = {}
         v_pre = cash
         for sym, lot in lots.items():
+            sb = market.get_bar(sig_date, sym)
+            if sb is not None:
+                last_known_close[sym] = sb["close"]
             lot.days_held += 1
             p_ex = market.exec_price(exec_date, sym, mode)
             if p_ex is not None:
@@ -729,7 +744,7 @@ def run_adaptive_backtest(
                 sl = float(params["sl"])  # e.g. -0.03
                 # Check cumulative return strictly at signal date close!
                 sig_bar = market.get_bar(sig_date, sym)
-                check_price = sig_bar["close"] if sig_bar is not None else lot.last_mark_price
+                check_price = sig_bar["close"] if sig_bar is not None else last_known_close.get(sym, lot.entry_price)
                 cum_ret = check_price / lot.entry_price - 1.0 if lot.entry_price > 0 else 0.0
                 if lot.days_held >= max_hold or cum_ret >= tp or cum_ret <= sl:
                     should_exit = True

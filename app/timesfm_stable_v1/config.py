@@ -162,7 +162,7 @@ def load_production_config(project_root: Path | None = None, config_path: Path |
         default_horizon=int(defaults.get("horizon", 1)),
         default_top_k=int(defaults.get("top_k", 20)),
         default_context_length=defaults.get("context_length"),
-        default_akshare_adjust=str(defaults.get("akshare_adjust", "qfq")),
+        default_akshare_adjust=str(defaults.get("akshare_adjust", "qfq")) if defaults.get("akshare_adjust", "qfq") is not None else "qfq",
         runs_dir=str(runtime.get("runs_dir", "runs")),
         latest_dir=str(runtime.get("latest_dir", "latest")),
         logs_dir=str(runtime.get("logs_dir", "logs")),
@@ -256,8 +256,8 @@ def build_runtime_config(args: Any, project_root: Path | None = None, config_pat
         context_length=getattr(args, "context_length", None)
         if getattr(args, "context_length", None) is not None
         else prod.default_context_length,
-        akshare_adjust=str(getattr(args, "akshare_adjust", None) or prod.default_akshare_adjust),
-        model_dir=(root / prod.model_dir).resolve() if getattr(args, "model_dir", None) is None else Path(args.model_dir).resolve(),
+        akshare_adjust=str(getattr(args, "akshare_adjust", None)) if getattr(args, "akshare_adjust", None) is not None else prod.default_akshare_adjust,
+        model_dir=Path(getattr(args, "model_dir", None) or os.environ.get("MODEL_DIR") or (root / prod.model_dir)).expanduser().resolve(),
         runs_dir=(root / prod.runs_dir).resolve(),
         latest_dir=(root / prod.latest_dir).resolve(),
         logs_dir=(root / prod.logs_dir).resolve(),

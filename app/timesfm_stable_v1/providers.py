@@ -31,7 +31,7 @@ class DataRequest:
     oss_date_column: str = "日期"
     oss_value_column: str = "close"
     tushare_field: str = "close"
-    akshare_adjust: str = ""
+    akshare_adjust: str | None = None
     kline: bool = False
 
 
@@ -53,7 +53,7 @@ def normalize_symbol(symbol: str, target: str) -> str:
             return "sh" + pure_code
         if pure_code.startswith(("0", "3")):
             return "sz" + pure_code
-        if pure_code.startswith(("4", "8")):
+        if pure_code.startswith(("4", "8", "92")):
             return "bj" + pure_code
         return pure_code
 
@@ -65,7 +65,7 @@ def normalize_symbol(symbol: str, target: str) -> str:
             return f"{pure_code}.SH"
         if pure_code.startswith(("0", "3")):
             return f"{pure_code}.SZ"
-        if pure_code.startswith(("4", "8")):
+        if pure_code.startswith(("4", "8", "92")):
             return f"{pure_code}.BJ"
         return pure_code
 
@@ -109,7 +109,7 @@ def batch_load_historical_data(
                 oss_date_column=kwargs.get("oss_date_column", "日期"),
                 oss_value_column=kwargs.get("oss_value_column", "close"),
                 tushare_field=kwargs.get("tushare_field", "close"),
-                akshare_adjust=kwargs.get("akshare_adjust", ""),
+                akshare_adjust=kwargs.get("akshare_adjust", None),
                 kline=kwargs.get("kline", False),
                 duckdb_path=kwargs.get("duckdb_path"),
             )
@@ -251,12 +251,16 @@ def load_from_duckdb(req: DataRequest) -> pd.DataFrame:
     db_symbol = normalize_symbol(req.symbol, "db")
     con = duckdb.connect(req.duckdb_path, read_only=True)
     try:
+        cols_meta = {r[0].lower() for r in con.execute("DESCRIBE daily_data").fetchall()}
+        select_cols = ["date", "open", "high", "low", "close", "volume"]
+        if "amount" in cols_meta:
+            select_cols.append("amount")
         sql = (
-            "SELECT date, open, high, low, close, volume, amount FROM daily_data "
+            f"SELECT {', '.join(select_cols)} FROM daily_data "
             "WHERE symbol = ? AND close > 0 AND volume > 0"
         )
         params: list[object] = [db_symbol]
-        if req.akshare_adjust:
+        if req.akshare_adjust and "adjust" in cols_meta:
             sql += " AND adjust = ?"
             params.append(req.akshare_adjust)
         if req.start:
@@ -321,7 +325,7 @@ def load_from_akshare(req: DataRequest) -> pd.DataFrame:
     symbol_sina = standardize_symbol(req.symbol, "akshare")
     start = _akshare_date(req.start)
     end = _akshare_date(req.end)
-    adjust = req.akshare_adjust or "qfq"
+    adjust = "qfq" if req.akshare_adjust is None else req.akshare_adjust
     pure_symbol = symbol_sina[-6:]
 
     # 兼容 AkShare >=1.20.46 重命名（stock_zh_a_hist_sina / stock_zh_a_hist_em）与旧版接口
@@ -439,7 +443,7 @@ def _to_eastmoney_secid(symbol: str, is_index: bool = False) -> str:
         if s.startswith("sz") or digits.startswith("399"):
             return f"0.{digits}"
         return f"1.{digits}"
-    if s.startswith("sh") or digits.startswith(("5", "6", "9")):
+    if s.startswith("sh") or (digits.startswith(("5", "6", "9")) and not digits.startswith("92")):
         return f"1.{digits}"
     return f"0.{digits}"
 
@@ -490,7 +494,8 @@ def load_from_eastmoney(req: DataRequest) -> pd.DataFrame:
     beg = _akshare_date(req.start) or "20200101"
     end = _akshare_date(req.end) or "20991231"
     fqt_map = {"qfq": 1, "hfq": 2, "": 0}
-    fqt = fqt_map.get((req.akshare_adjust or "qfq").lower(), 1)
+    adj = "qfq" if req.akshare_adjust is None else req.akshare_adjust
+    fqt = fqt_map.get(adj.lower(), 1)
     secid = _to_eastmoney_secid(req.symbol, is_index=False)
     klines = _fetch_eastmoney_kline(secid, beg=beg, end=end, fqt=fqt)
     if not klines:

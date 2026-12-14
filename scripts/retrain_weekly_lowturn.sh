@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 export STABLE_V1_ROOT="${ROOT_DIR}"
-export PYTHONPATH="${ROOT_DIR}/app"
+export PYTHONPATH="${ROOT_DIR}/app${PYTHONPATH:+:${PYTHONPATH}}"
 
 find_python_bin() {
   if [ -n "${PYTHON_BIN:-}" ]; then
@@ -75,6 +75,12 @@ run_one() {
   fi
   if [ -n "${MARKET_PARQUET:-}" ]; then
     ARGS+=(--market-parquet "${MARKET_PARQUET}")
+  fi
+  if [ -n "${TARGET_MODE:-}" ]; then
+    ARGS+=(--target-mode "${TARGET_MODE}")
+  fi
+  if [ -n "${FEATURE_SET:-}" ]; then
+    ARGS+=(--feature-set "${FEATURE_SET}")
   fi
 
   echo "=== Retraining weekly low-turnover adapters: ${uni} (as_of=${AS_OF_DATE}, provider=${PROVIDER}) ==="

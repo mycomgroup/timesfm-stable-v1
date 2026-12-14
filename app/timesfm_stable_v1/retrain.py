@@ -17,6 +17,7 @@ from .features import FeatureExtractor, get_feature_names
 from .finetuning import (
     BASE_MODE_LAST_OBSERVED,
     TARGET_MODE_PRICE_DELTA,
+    TARGET_MODE_RETURN,
     save_adapter,
     train_linear_adapter,
 )
@@ -150,14 +151,16 @@ def _load_symbol_frames(
     """Load daily OHLCV history up to `as_of_date` from parquet cache or live/duckdb provider."""
     if market_parquet is not None and market_parquet.exists():
         raw = pd.read_parquet(market_parquet)
-        raw = raw[raw["symbol"].isin(symbols)].copy()
+        norm_targets = {normalize_seed(s) for s in symbols}
+        raw = raw.assign(_norm_sym=raw["symbol"].map(normalize_seed))
+        raw = raw[raw["_norm_sym"].isin(norm_targets)].copy()
         raw["date"] = pd.to_datetime(raw["date"])
         raw = raw[(raw["date"] >= pd.Timestamp(start_date)) & (raw["date"] <= pd.Timestamp(as_of_date))]
         frames: dict[str, pd.DataFrame] = {}
-        for sym, g in raw.groupby("symbol", sort=False):
-            g = g.sort_values("date").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
+        for sym, g in raw.groupby("_norm_sym", sort=False):
+            g = g.drop(columns=["_norm_sym"]).sort_values("date").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
             if not g.empty:
-                frames[normalize_seed(sym)] = g
+                frames[str(sym)] = g
         return frames
 
     def _fetch_one(sym: str) -> tuple[str, pd.DataFrame | None]:
@@ -208,9 +211,12 @@ def retrain_weekly_artifacts(
     train_days: int = 200,
     ridge_alpha: float = 0.1,
     feature_set: str = "full",
+    target_mode: str = TARGET_MODE_PRICE_DELTA,
     market_parquet: Path | None = None,
 ) -> dict[str, Any]:
     """Train strictly zero-leakage `horizon=5` Ridge adapters for all groups and emit a frozen-contract artifact dir."""
+    if target_mode not in {TARGET_MODE_PRICE_DELTA, TARGET_MODE_RETURN}:
+        raise ValueError(f"Unsupported target_mode={target_mode!r}; expected 'price_delta' or 'return'")
     out_root = output_root.resolve()
     seeds_meta = _load_source_seeds(source_cfg.config_json, source_cfg.batch_dir)
 
@@ -277,13 +283,14 @@ def retrain_weekly_artifacts(
             train_X=train_X,
             train_y=train_y,
             train_base=train_base,
+            train_last=train_base,
             context_len=context_len,
             horizon_len=horizon,
             feature_names=feature_names,
             stock_code=grp,
             model_type="ridge",
             ridge_alpha=ridge_alpha,
-            target_mode=TARGET_MODE_PRICE_DELTA,
+            target_mode=target_mode,
             base_mode=BASE_MODE_LAST_OBSERVED,
         )
 
@@ -340,6 +347,7 @@ def retrain_weekly_artifacts(
                 "train_days": train_days,
                 "ridge_alpha": ridge_alpha,
                 "feature_set": feature_set,
+                "target_mode": target_mode,
                 "as_of_date": as_of_date,
                 "seeds": config_seeds_rows,
             },
@@ -373,6 +381,8 @@ def retrain_weekly_artifacts(
             "context_len": context_len,
             "train_days": train_days,
             "ridge_alpha": ridge_alpha,
+            "feature_set": feature_set,
+            "target_mode": target_mode,
             "trained_groups": trained_groups,
             "skipped_groups": skipped_groups,
             "total_train_samples": total_samples,
@@ -392,6 +402,8 @@ def retrain_weekly_artifacts(
     return {
         "universe": universe_name,
         "as_of_date": as_of_date,
+        "feature_set": feature_set,
+        "target_mode": target_mode,
         "output_root": str(out_root),
         "manifest": str(manifest_path),
         "config_json": str(config_json_path),

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+import os
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,7 @@ from backtest_engine import (
 
 CACHE_DIR = PROJECT_ROOT / "runs" / "holding_research_cache_nov2026"
 OUT_DIR = PROJECT_ROOT / "runs" / "holding_research_results_nov2026"
-ARTIFACT_DIR = Path("/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/8fef8b9d-3aa8-4db7-a3bd-b6667740096c")
+ARTIFACT_DIR = Path(os.environ.get("TIMESFM_REPORT_ARTIFACT_DIR", str(PROJECT_ROOT / "runs" / "holding_research_artifacts")))
 
 
 def _extract_row(res: BacktestResult, group_tag: str, desc: str) -> dict[str, Any]:

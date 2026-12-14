@@ -466,5 +466,205 @@ class LiveLoopTests(unittest.TestCase):
         self.assertIn("4,000 (40手)", md)
         self.assertIn("5,000", md)
 
+    def test_rebalance_plan_excludes_nonpositive_buys_star200_and_unaffordable_slots(self) -> None:
+        from timesfm_stable_v1.advisory import build_rebalance_plan, build_regime_advisory
+
+        rows = [
+            # Negative expected_return held stock -> kept if within global hold_rank, NEVER bought as new entry
+            {"symbol": "000001", "best_group": "g1", "final_score": 0.99, "expected_return": -1.5, "last_price": 12.0, "avg_amount_20d": 5e8, "last_history_date": "2026-12-11", "last_volume": 1e6, "last_pct_chg": -0.5, "is_one_word_bar": False},
+            # Negative expected_return non-held stock -> MUST NOT be bought
+            {"symbol": "000002", "best_group": "g1", "final_score": 0.98, "expected_return": -0.2, "last_price": 10.0, "avg_amount_20d": 5e8, "last_history_date": "2026-12-11", "last_volume": 1e6, "last_pct_chg": 0.1, "is_one_word_bar": False},
+            # STAR 688xxx at 300 RMB under 50k half-position budget -> only 166 shares (< 200 min) -> skipped as unaffordable
+            {"symbol": "688001", "best_group": "g2", "final_score": 0.97, "expected_return": 3.0, "last_price": 300.0, "avg_amount_20d": 5e8, "last_history_date": "2026-12-11", "last_volume": 1e6, "last_pct_chg": 1.0, "is_one_word_bar": False},
+            # High-price 600519 at 1542 RMB under 50k/100k budget -> 0 lots -> skipped as unaffordable
+            {"symbol": "600519", "best_group": "g2", "final_score": 0.96, "expected_return": 2.5, "last_price": 1542.0, "avg_amount_20d": 7e9, "last_history_date": "2026-12-11", "last_volume": 4e6, "last_pct_chg": 0.5, "is_one_word_bar": False},
+            # STAR 688xxx at 200 RMB under 50k budget -> 200 shares (2 lots) -> valid STAR buy
+            {"symbol": "688002", "best_group": "g3", "final_score": 0.95, "expected_return": 2.0, "last_price": 200.0, "avg_amount_20d": 5e8, "last_history_date": "2026-12-11", "last_volume": 1e6, "last_pct_chg": 1.0, "is_one_word_bar": False},
+            # Normal valid buy
+            {"symbol": "000003", "best_group": "g4", "final_score": 0.90, "expected_return": 1.8, "last_price": 20.0, "avg_amount_20d": 5e8, "last_history_date": "2026-12-11", "last_volume": 1e6, "last_pct_chg": 1.0, "is_one_word_bar": False},
+        ]
+        tagged = tag_risk_flags(pd.DataFrame(rows), data_cutoff_date="2026-12-11")
+        reg_yellow = build_regime_advisory({"status": "RED"}, {"status": "GREEN", "symbol": "sh000906"})
+        plan = build_rebalance_plan(
+            tagged,
+            holdings=["000001"],
+            buy_k=10,
+            hold_rank=30,
+            max_per_group=2,
+            regime=reg_yellow,
+            min_price=5.0,
+            min_avg_amount_20d=30_000_000.0,
+            capital=1_000_000.0,
+        )
+        # Held 000001 kept (global_rank=1 <= 30)
+        self.assertEqual([x["symbol"] for x in plan["keep"]], ["000001"])
+        # Only positive & affordable buys selected (000002 negative skipped; 688001 & 600519 unaffordable skipped)
+        self.assertEqual([x["symbol"] for x in plan["buy"]], ["688002", "000003"])
+        self.assertEqual(plan["skipped_unaffordable"], ["688001", "600519"])
+        self.assertEqual(plan["buy"][0]["suggested_shares"], 200)
+        self.assertEqual(plan["buy"][1]["suggested_shares"], 2500)
+
+    def test_estimate_avg_amount_20d_no_100x_inflation_and_duckdb_schema_compat(self) -> None:
+        import duckdb
+        from timesfm_stable_v1.prediction import _estimate_avg_amount_20d
+        from timesfm_stable_v1.providers import DataRequest, load_from_duckdb
+
+        # Share-denominated volume fallback must NOT multiply by 100
+        df_no_amt = pd.DataFrame({"close": [1542.0] * 20, "volume": [4_968_462.0] * 20})
+        est = _estimate_avg_amount_20d(df_no_amt)
+        self.assertAlmostEqual(est, 1542.0 * 4_968_462.0, places=1)
+
+        # DuckDB table without amount/adjust columns loads cleanly
+        with tempfile.TemporaryDirectory(prefix="duck_schema_") as td:
+            db_path = Path(td) / "minimal.duckdb"
+            con = duckdb.connect(str(db_path))
+            con.execute("CREATE TABLE daily_data (symbol VARCHAR, date DATE, open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, volume DOUBLE)")
+            con.execute("INSERT INTO daily_data VALUES ('sh600519', DATE '2026-12-10', 1530, 1550, 1525, 1540, 4000000)")
+            con.execute("INSERT INTO daily_data VALUES ('sh600519', DATE '2026-12-11', 1540, 1555, 1535, 1542, 4968462)")
+            con.close()
+            df = load_from_duckdb(DataRequest(provider="duckdb", symbol="600519", duckdb_path=str(db_path), akshare_adjust="qfq", kline=True))
+            self.assertEqual(len(df), 2)
+            self.assertAlmostEqual(float(df["close"].iloc[-1]), 1542.0)
+
+    def test_features_sanitize_nan_ohlcv(self) -> None:
+        import numpy as np
+        from timesfm_stable_v1.features import FeatureExtractor, get_feature_names
+
+        ctx = np.linspace(10.0, 12.0, 35, dtype=np.float32)
+        ohlcv = np.column_stack([ctx, ctx * 1.01, ctx * 0.99, ctx, np.full(35, 1000.0, dtype=np.float32)])
+        ohlcv[-1, 4] = np.nan  # corrupted latest volume
+        feats = FeatureExtractor.compute(ctx, 12.1, ohlcv_context=ohlcv, feature_names=get_feature_names("full"))
+        self.assertTrue(np.all(np.isfinite(feats)))
+
+    def test_risk_filter_does_not_fallback_when_all_untradable(self) -> None:
+        rows = [
+            {"symbol": "000001", "best_group": "g1", "final_score": 0.95, "expected_return": 3.0, "last_history_date": "2026-12-11", "last_volume": 0.0, "last_pct_chg": 0.0, "is_one_word_bar": False},
+            {"symbol": "000002", "best_group": "g1", "final_score": 0.90, "expected_return": 2.0, "last_history_date": "2026-12-11", "last_volume": 1000.0, "last_pct_chg": 10.0, "is_one_word_bar": True},
+        ]
+        tagged = tag_risk_flags(pd.DataFrame(rows), data_cutoff_date="2026-12-11")
+        filtered = select_candidates_with_risk(tagged, top_k=5, risk_mode="filter")
+        self.assertTrue(filtered.empty)
+
+    def test_pool_ma20_clips_split_outlier_and_matches_portfolio_ew(self) -> None:
+        from timesfm_stable_v1.advisory import compute_pool_ma20_signal
+        from timesfm_stable_v1.portfolio import compute_equal_weight_series
+
+        dates = pd.date_range("2026-10-01", periods=30, freq="B")
+        s1 = pd.Series([10.0 * (1.005 ** i) for i in range(30)], index=dates)
+        s2 = pd.Series([20.0] * 15 + [200.0] * 15, index=dates)  # 10x corrupted split jump
+        sig = compute_pool_ma20_signal({"000001": s1, "000002": s2}, window=20)
+        ew_df = compute_equal_weight_series({"000001": s1, "000002": s2})
+        self.assertEqual(sig["status"], "GREEN")
+        # Clipped EW NAV should stay well below 2.0 (unclipped 10x jump would push NAV > 5.0)
+        self.assertLess(sig["nav"], 2.0)
+        self.assertAlmostEqual(sig["nav"] * 1000.0, float(ew_df["close"].iloc[-1]), places=2)
+
+    def test_bse_920_symbol_routing(self) -> None:
+        from timesfm_stable_v1.providers import _to_eastmoney_secid, normalize_symbol
+
+        self.assertEqual(normalize_symbol("920001", "akshare"), "bj920001")
+        self.assertEqual(normalize_symbol("920001", "tushare"), "920001.BJ")
+        self.assertEqual(_to_eastmoney_secid("920001"), "0.920001")
+        self.assertEqual(_to_eastmoney_secid("900901"), "1.900901")
+
+    def test_eval_live_handles_nan_last_history_date(self) -> None:
+        import duckdb
+        from timesfm_stable_v1.eval_live import evaluate_live_runs
+
+        with tempfile.TemporaryDirectory(prefix="eval_nan_date_") as td:
+            root_d = Path(td)
+            db_path = root_d / "market.duckdb"
+            con = duckdb.connect(str(db_path))
+            con.execute("CREATE TABLE daily_data (symbol VARCHAR, date DATE, open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, volume DOUBLE)")
+            con.execute("INSERT INTO daily_data VALUES ('sh600519', DATE '2026-12-10', 100, 101, 99, 100, 10000)")
+            con.execute("INSERT INTO daily_data VALUES ('sh600519', DATE '2026-12-11', 100, 106, 100, 105, 10000)")
+            con.close()
+
+            run_d = root_d / "runs" / "20261210_180000"
+            run_d.mkdir(parents=True)
+            pd.DataFrame([{"symbol": "600519", "expected_return": 2.0, "last_history_date": float("nan")}]).to_csv(
+                run_d / "top_candidates.csv", index=False
+            )
+            (run_d / "summary.json").write_text(
+                json.dumps({"run_name": "20261210_180000", "horizon": 1, "data_cutoff_date": "2026-12-10"}),
+                encoding="utf-8",
+            )
+            detail_df, _, _, summary = evaluate_live_runs(root_d / "runs", provider="duckdb", market_duckdb=str(db_path))
+            self.assertEqual(summary["matured_rows"], 1)
+            self.assertAlmostEqual(float(detail_df["actual_return"].iloc[0]), 5.0, places=3)
+
+    def test_load_holdings_file_ignores_share_counts_and_names(self) -> None:
+        from timesfm_stable_v1.advisory import load_holdings_file
+
+        with tempfile.TemporaryDirectory(prefix="hold_parse_") as td:
+            p = Path(td) / "holdings.txt"
+            p.write_text(
+                "# broker paste\n"
+                "600519 贵州茅台 100股\n"
+                "sh000001, 200\n"
+                "300750.SZ 500\n"
+                "1\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(load_holdings_file(p), ["600519", "000001", "300750", "000001"][:3])
+
+    def test_eval_live_cli_accepts_eastmoney_provider(self) -> None:
+        from timesfm_stable_v1.cli import build_parser
+
+        args = build_parser().parse_args(["eval-live", "--provider", "eastmoney"])
+        self.assertEqual(args.provider, "eastmoney")
+
+    def test_freeze_artifacts_script_preserves_manifest(self) -> None:
+        script_text = (Path(__file__).resolve().parents[1] / "scripts" / "freeze_artifacts.sh").read_text(encoding="utf-8")
+        self.assertIn('manifest.json', script_text)
 
 
+    def test_akshare_adjust_empty_string_preserved_end_to_end(self) -> None:
+        from unittest.mock import patch
+        from timesfm_stable_v1.cli import build_parser
+        from timesfm_stable_v1.config import build_runtime_config
+        from timesfm_stable_v1.providers import DataRequest, load_from_eastmoney
+
+        args = build_parser().parse_args(["run-live", "--akshare-adjust", ""])
+        cfg = build_runtime_config(args, Path(__file__).resolve().parents[1])
+        self.assertEqual(cfg.akshare_adjust, "")
+
+        captured: dict[str, int] = {}
+
+        def _fake_kline(secid, beg="20200101", end="20991231", fqt=1, **kw):
+            captured["fqt"] = fqt
+            return ["2026-12-11,10.0,10.5,10.6,9.9,1000,1050000"]
+
+        with patch("timesfm_stable_v1.providers._fetch_eastmoney_kline", side_effect=_fake_kline):
+            load_from_eastmoney(DataRequest(provider="eastmoney", symbol="600519", akshare_adjust=""))
+        self.assertEqual(captured["fqt"], 0)
+
+        with patch("timesfm_stable_v1.providers._fetch_eastmoney_kline", side_effect=_fake_kline):
+            load_from_eastmoney(DataRequest(provider="eastmoney", symbol="600519"))
+        self.assertEqual(captured["fqt"], 1)
+
+    def test_index_ma20_uses_gte_boundary_and_report_handles_nan_flags_and_custom_index(self) -> None:
+        from unittest.mock import patch
+        from timesfm_stable_v1.advisory import compute_index_ma20_signal, render_daily_report_md
+
+        flat_dates = pd.date_range("2026-11-01", periods=25, freq="B").strftime("%Y-%m-%d").tolist()
+        flat_df = pd.DataFrame({"date": flat_dates, "close": [4000.0] * 25})
+        with patch("timesfm_stable_v1.providers.load_index_history", return_value=flat_df):
+            sig = compute_index_ma20_signal(index_symbol="sh000906", provider="akshare", window=20)
+        self.assertEqual(sig["status"], "GREEN")
+
+        top = pd.DataFrame(
+            [{"symbol": "600519", "best_group": "g1", "final_score": 0.9, "expected_return": 2.5, "last_price": 1500.0, "risk_flags": float("nan")}],
+            index=["custom_idx"],
+        )
+        regime = {"light": "GREEN", "action_hint": "ok", "pool_ma20": {}, "index_ma20": {}}
+        plan = {
+            "buy_k": 10, "hold_rank": 30, "max_per_group": 2, "min_price": 5.0,
+            "min_avg_amount_20d": 30_000_000.0, "capital": 1_000_000.0, "target_exposure": 1.0,
+            "per_stock_budget_suggested": 100_000.0, "current_holdings_count": 0,
+            "keep": [], "sell": [], "buy": [], "target_portfolio": [], "regime_override_warning": "",
+        }
+        md = render_daily_report_md({"data_cutoff_date": "2026-12-11"}, regime, plan, top)
+        self.assertIn("| 1 | `600519` |", md)
+        self.assertNotIn("| nan |", md)
+        self.assertIn("| 正常 |", md)

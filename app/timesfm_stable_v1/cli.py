@@ -88,22 +88,40 @@ def build_parser() -> argparse.ArgumentParser:
     retrain_parser.add_argument("--context-length", type=int, default=30)
     retrain_parser.add_argument("--train-days", type=int, default=200)
     retrain_parser.add_argument("--ridge-alpha", type=float, default=0.1)
+    retrain_parser.add_argument("--feature-set", choices=["full", "full_v2"], default="full")
+    retrain_parser.add_argument("--target-mode", choices=["price_delta", "return"], default="price_delta")
 
     eval_parser = subparsers.add_parser("eval-live", help="backfill realized T+horizon returns for historical runs")
     eval_parser.add_argument("--runs-dir", default=None, help="directory containing historical run folders")
-    eval_parser.add_argument("--provider", choices=["akshare", "duckdb"], default="duckdb")
+    eval_parser.add_argument("--provider", choices=["akshare", "duckdb", "eastmoney"], default="duckdb")
     eval_parser.add_argument("--market-duckdb", default=None)
     eval_parser.add_argument("--akshare-adjust", choices=["", "qfq", "hfq"], default="qfq")
     eval_parser.add_argument("--profile-filter", default=None, help="optional substring filter on run/config name")
     eval_parser.add_argument("--round-trip-cost-pct", type=float, default=0.2)
     eval_parser.add_argument("--out-dir", default=None, help="output directory for live evaluation CSV/JSON reports")
 
+    sync_parser = subparsers.add_parser(
+        "sync-duckdb",
+        help="incrementally sync stock OHLCV and index close history into local DuckDB databases",
+    )
+    sync_parser.add_argument("--provider", choices=["eastmoney", "akshare"], default="eastmoney")
+    sync_parser.add_argument("--market-duckdb", default=None)
+    sync_parser.add_argument("--index-duckdb", default=None)
+    sync_parser.add_argument("--akshare-adjust", choices=["", "qfq", "hfq"], default="qfq")
+    sync_parser.add_argument("--end", default=None, help="sync end date YYYY-MM-DD (default: today)")
+    sync_parser.add_argument("--lookback-days", type=int, default=420)
+    sync_parser.add_argument("--overlap-days", type=int, default=5)
+    sync_parser.add_argument("--max-workers", type=int, default=6)
+    sync_parser.add_argument("--symbols", default=None, help="optional comma-separated 6-digit symbols override")
+    sync_parser.add_argument("--index-symbols", default="sh000906,sh000300,sh000905", help="comma-separated index symbols")
+
     doctor_parser = subparsers.add_parser("doctor", help="validate project health")
     doctor_parser.add_argument("--json", action="store_true")
+    doctor_parser.add_argument("--model-dir", default=None, help="override local TimesFM model directory")
     return parser
 
 
-def _runtime_environment_errors() -> list[str]:
+def _runtime_environment_errors(model_dir: str | None = None) -> list[str]:
     errors: list[str] = []
     if sys.version_info < (3, 10):
         version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
@@ -117,7 +135,7 @@ def _runtime_environment_errors() -> list[str]:
         return errors
 
     try:
-        加载模型(None)
+        加载模型(model_dir)
     except Exception as exc:
         errors.append(f"TimesFM model load failed: {exc}")
     return errors
@@ -127,7 +145,7 @@ def run_doctor(args: argparse.Namespace) -> int:
     config_path = Path(args.config).resolve() if getattr(args, "config", None) else None
     cfg = build_runtime_config(args, get_project_root(), config_path=config_path)
     errors = validate_runtime_artifacts(cfg)
-    errors.extend(_runtime_environment_errors())
+    errors.extend(_runtime_environment_errors(str(cfg.model_dir)))
     payload = {
         "project_root": str(cfg.project_root),
         "stable_version": cfg.stable_version,
@@ -165,6 +183,8 @@ def run_retrain_weekly(args: argparse.Namespace) -> int:
         context_len=int(args.context_length),
         train_days=int(args.train_days),
         ridge_alpha=float(args.ridge_alpha),
+        feature_set=str(getattr(args, "feature_set", "full")),
+        target_mode=str(getattr(args, "target_mode", "price_delta")),
         market_parquet=market_pq,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -257,8 +277,12 @@ def run_live(args: argparse.Namespace) -> int:
     write_csv(group_summary, run_dir / "group_run_summary.csv")
     write_csv(failed_symbols, run_dir / "failed_symbols.csv")
 
-    data_cutoff_date = str(all_predictions["last_history_date"].max())
-    stale_symbols_count = int((all_predictions["last_history_date"].astype(str) < data_cutoff_date).sum())
+    valid_history_dates = all_predictions["last_history_date"].dropna().astype(str)
+    data_cutoff_date = str(valid_history_dates.max()) if not valid_history_dates.empty else (cfg.end or "")
+    data_cutoff_date_min = str(valid_history_dates.min()) if not valid_history_dates.empty else ""
+    stale_symbols_count = int(
+        (all_predictions["last_history_date"].isna() | (all_predictions["last_history_date"].astype(str) < data_cutoff_date)).sum()
+    ) if data_cutoff_date else 0
     if stale_symbols_count > 0:
         logger.warning(
             "data freshness notice: %s/%s rows have last_history_date < %s (possibly suspended or lagged)",
@@ -402,7 +426,7 @@ def run_live(args: argparse.Namespace) -> int:
         "failed_symbols_count": int(len(failed_symbols)),
         "stale_symbols_count": stale_symbols_count,
         "data_cutoff_date": data_cutoff_date,
-        "data_cutoff_date_min": str(all_predictions["last_history_date"].min()),
+        "data_cutoff_date_min": data_cutoff_date_min,
         "requested_start_date": cfg.start,
         "requested_end_date": cfg.end,
         "akshare_adjust": cfg.akshare_adjust,
@@ -484,6 +508,40 @@ def run_live(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def run_sync_duckdb(args: argparse.Namespace) -> int:
+    from .sync_duckdb import collect_universe_symbols, sync_duckdb_databases
+
+    root = get_project_root()
+    config_path = Path(args.config).resolve() if getattr(args, "config", None) else None
+    cfg = build_runtime_config(args, root, config_path=config_path)
+
+    if getattr(args, "symbols", None):
+        symbols = [s.strip() for s in str(args.symbols).split(",") if s.strip()]
+    else:
+        symbols = collect_universe_symbols(cfg)
+
+    idx_raw = str(getattr(args, "index_symbols", "") or "").strip()
+    index_symbols = tuple(s.strip() for s in idx_raw.split(",") if s.strip())
+
+    market_db = Path(cfg.market_duckdb or (root / "data" / "market.duckdb"))
+    index_db = Path(cfg.index_duckdb) if cfg.index_duckdb else (root / "data" / "index_market.duckdb")
+
+    result = sync_duckdb_databases(
+        symbols=symbols,
+        market_duckdb=market_db,
+        index_duckdb=index_db,
+        index_symbols=index_symbols,
+        provider=str(args.provider),
+        akshare_adjust=str(args.akshare_adjust),
+        end_date=getattr(args, "end", None),
+        lookback_days=int(args.lookback_days),
+        overlap_days=int(args.overlap_days),
+        max_workers=int(args.max_workers),
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
 def main() -> int:
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     parser = build_parser()
@@ -496,6 +554,8 @@ def main() -> int:
         return run_retrain_weekly(args)
     if args.command == "eval-live":
         return run_eval_live(args)
+    if args.command == "sync-duckdb":
+        return run_sync_duckdb(args)
     raise ValueError(f"unknown command: {args.command}")
 
 

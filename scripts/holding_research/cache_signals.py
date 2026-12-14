@@ -13,6 +13,7 @@ import argparse
 import json
 import sys
 import time
+import os
 from pathlib import Path
 from typing import Any
 
@@ -32,8 +33,8 @@ from timesfm_stable_v1.providers import normalize_symbol
 from timesfm_stable_v1.scoring import score_predictions
 from timesfm_stable_v1.universe import get_stock_universe
 
-DEFAULT_MARKET_DB = "/home/antigravity/mycomgroup/timesfm-cn-forecast-clean/data/market.duckdb"
-DEFAULT_INDEX_DB = "/home/antigravity/mycomgroup/timesfm-cn-forecast-clean/data/index_market.duckdb"
+DEFAULT_MARKET_DB = os.environ.get("TIMESFM_MARKET_DB", str(PROJECT_ROOT / "data" / "market.duckdb"))
+DEFAULT_INDEX_DB = os.environ.get("TIMESFM_INDEX_DB", str(PROJECT_ROOT / "data" / "index_market.duckdb"))
 CACHE_DIR = PROJECT_ROOT / "runs" / "holding_research_cache"
 
 
@@ -277,14 +278,18 @@ def compute_h1_signals_for_pool(
     # Map feature indices for each adapter (in case order differs)
     adapter_feat_idx: dict[str, np.ndarray] = {}
     for e in entries:
-        ad = adapters[e.best_group]
+        ad = adapters.get(e.best_group)
+        if ad is None:
+            continue
         adapter_feat_idx[e.best_group] = np.array([full_names.index(fn) for fn in ad.weights.feature_names], dtype=int)
 
     day_frames: list[pd.DataFrame] = []
     for d in signal_dates:
         rows: list[dict[str, Any]] = []
         for e in entries:
-            ad = adapters[e.best_group]
+            ad = adapters.get(e.best_group)
+            if ad is None:
+                continue
             f_idx = adapter_feat_idx[e.best_group]
             syms = group_symbols[e.best_group]
             valid_syms = []
@@ -303,7 +308,9 @@ def compute_h1_signals_for_pool(
             X = np.stack(feat_list, axis=0)
             deltas = ad.apply(X)
             for sym, (last_p, last_hist_d), delta in zip(valid_syms, meta_list, deltas):
-                pred_p = float(last_p + float(delta))
+                if last_p <= 0:
+                    continue
+                pred_p = float(last_p + ad.residual_to_price_delta(float(delta), last_p))
                 exp_ret = (pred_p - last_p) / last_p * 100.0
                 rows.append(
                     {
@@ -322,6 +329,8 @@ def compute_h1_signals_for_pool(
                         "last_history_date": last_hist_d,
                     }
                 )
+        if not rows:
+            continue
         day_df = pd.DataFrame(rows)
         day_df = score_predictions(day_df)
         day_df = day_df.sort_values(
@@ -330,7 +339,7 @@ def compute_h1_signals_for_pool(
         ).reset_index(drop=True)
         day_frames.append(day_df)
 
-    out = pd.concat(day_frames, ignore_index=True)
+    out = pd.concat(day_frames, ignore_index=True) if day_frames else pd.DataFrame()
     print(f"[h1:{pool_name}] cached {len(out)} rows across {len(signal_dates)} days in {time.time()-t0:.2f}s")
     return out
 
@@ -397,6 +406,9 @@ def compute_strict55_h5_adapter_signals(
                 Xs.append(x_s)
                 ys.append(y_s)
                 bs.append(b_s)
+        if not Xs:
+            print(f"[h5_adapter] skip empty group: {e.best_group}", flush=True)
+            continue
         train_X = np.concatenate(Xs, axis=0)
         train_y = np.concatenate(ys, axis=0)
         train_b = np.concatenate(bs, axis=0)
@@ -523,6 +535,8 @@ def compute_strict55_h5_timesfm_zs(
                         "last_history_date": last_hist_d,
                     }
                 )
+        if not rows:
+            continue
         day_df = pd.DataFrame(rows)
         day_df = score_predictions(day_df)
         day_df = day_df.sort_values(
@@ -531,7 +545,7 @@ def compute_strict55_h5_timesfm_zs(
         ).reset_index(drop=True)
         day_frames.append(day_df)
 
-    out = pd.concat(day_frames, ignore_index=True)
+    out = pd.concat(day_frames, ignore_index=True) if day_frames else pd.DataFrame()
     print(f"[h5_timesfm_zs] cached {len(out)} rows in {time.time()-t0:.1f}s", flush=True)
     return out
 

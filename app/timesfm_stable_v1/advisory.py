@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 from typing import Any
 
@@ -57,13 +58,16 @@ def compute_pool_ma20_signal(
             "window": int(window),
         }
 
-    close_df = pd.DataFrame(cleaned).sort_index().ffill()
-    pct_df = close_df.pct_change().replace([np.inf, -np.inf], np.nan)
-    daily_ret = pct_df.mean(axis=1).dropna()
+    ret_series = [
+        ser.pct_change().replace([np.inf, -np.inf], np.nan).clip(-0.22, 0.22).rename(sym)
+        for sym, ser in cleaned.items()
+    ]
+    pct_df = pd.concat(ret_series, axis=1).sort_index()
+    daily_ret = pct_df.mean(axis=1, skipna=True).dropna()
     if len(daily_ret) < min_periods:
         return {
             "status": "UNKNOWN",
-            "as_of_date": str(close_df.index[-1].date()) if len(close_df) else "",
+            "as_of_date": str(pct_df.index[-1].date()) if len(pct_df) else "",
             "nav": None,
             "ma20": None,
             "diff_pct": None,
@@ -86,7 +90,7 @@ def compute_pool_ma20_signal(
             "window": int(window),
         }
     diff_pct = (latest_nav / latest_ma - 1.0) * 100.0
-    status = "GREEN" if latest_nav > latest_ma else "RED"
+    status = "GREEN" if latest_nav >= latest_ma else "RED"
     return {
         "status": status,
         "as_of_date": str(nav.index[-1].date()),
@@ -221,7 +225,7 @@ def compute_index_ma20_signal(
     diff_pct = (latest_close / latest_ma - 1.0) * 100.0 if latest_ma > 0 else 0.0
     return {
         "symbol": index_symbol,
-        "status": "GREEN" if latest_close > latest_ma else "RED",
+        "status": "GREEN" if latest_close >= latest_ma else "RED",
         "as_of_date": str(series.index[-1].date()),
         "close": round(latest_close, 2),
         "ma20": round(latest_ma, 2),
@@ -319,14 +323,19 @@ def load_holdings_file(path: Path | None) -> list[str]:
                     _add(row.get(col, ""))
                 return symbols
 
+    full_code_re = re.compile(r"^(?:sh|sz|bj)?(\d{6})(?:\.(?:sh|sz|bj))?$", re.IGNORECASE)
+    short_code_re = re.compile(r"^\d{1,6}$")
     for raw_line in file_path.read_text(encoding="utf-8-sig").splitlines():
         line = raw_line.split("#", 1)[0].strip()
         if not line:
             continue
-        for token in line.replace(";", ",").replace("\t", ",").split(","):
-            tok = token.strip()
-            if tok and any(ch.isdigit() for ch in tok):
-                _add(tok)
+        tokens = [t.strip() for t in re.split(r"[,;\t\s]+", line) if t.strip()]
+        matched_6 = [m.group(1) for t in tokens if (m := full_code_re.match(t))]
+        if matched_6:
+            for code6 in matched_6:
+                _add(code6)
+        elif len(tokens) == 1 and short_code_re.match(tokens[0]):
+            _add(tokens[0])
     return symbols
 
 
@@ -376,6 +385,7 @@ def build_rebalance_plan(
             "keep": [],
             "sell": [],
             "buy": [],
+            "skipped_unaffordable": [],
             "target_portfolio": [],
             "regime_override_warning": "",
         }
@@ -396,8 +406,10 @@ def build_rebalance_plan(
     if "risk_flags" not in ranked_all.columns:
         ranked_all["risk_flags"] = ""
 
-    # Assign tradable_rank among tradable rows (excluding < min_price and illiquid < min_avg_amount_20d for new buys)
+    # Assign tradable_rank among tradable rows (excluding non-positive expected_return, < min_price, and illiquid < min_avg_amount_20d for new buys)
     tradable_mask = ranked_all["tradable"] == True  # noqa: E712
+    if "expected_return" in ranked_all.columns:
+        tradable_mask = tradable_mask & (pd.to_numeric(ranked_all["expected_return"], errors="coerce").fillna(0.0) > 0.0)
     if min_price is not None and "last_price" in ranked_all.columns:
         tradable_mask = tradable_mask & (pd.to_numeric(ranked_all["last_price"], errors="coerce").fillna(0.0) >= float(min_price))
     if min_avg_amount_20d is not None and float(min_avg_amount_20d) > 0 and "avg_amount_20d" in ranked_all.columns:
@@ -410,11 +422,16 @@ def build_rebalance_plan(
 
     by_symbol = {row["symbol"]: row for _, row in ranked_all.iterrows()}
 
-    def _lot_sizing(price: float | None) -> tuple[int, int, float, int]:
+    def _lot_sizing(sym: str, price: float | None) -> tuple[int, int, float, int]:
         if price is None or price <= 0:
             return 0, 0, 0.0, 0
+        min_shares = 200 if str(sym).startswith("688") else 100
         sugg_shares = int((per_stock_suggested / price) // 100) * 100
+        if sugg_shares < min_shares:
+            sugg_shares = 0
         full_shares = int((per_stock_full / price) // 100) * 100
+        if full_shares < min_shares:
+            full_shares = 0
         est_amt = round(sugg_shares * price, 2)
         return sugg_shares, sugg_shares // 100, est_amt, full_shares
 
@@ -439,7 +456,7 @@ def build_rebalance_plan(
         lp = round(float(row.get("last_price", 0.0)), 4)
         raw_amt = row.get("avg_amount_20d")
         amt_wan = round(float(raw_amt) / 10_000.0, 1) if raw_amt is not None and pd.notna(raw_amt) and float(raw_amt) > 0 else None
-        s_sh, s_lots, s_amt, f_sh = _lot_sizing(lp) if include_sizing else (None, None, None, None)
+        s_sh, s_lots, s_amt, f_sh = _lot_sizing(sym, lp) if include_sizing else (None, None, None, None)
         return {
             "symbol": sym,
             "best_group": str(row.get("best_group", "")),
@@ -492,11 +509,18 @@ def build_rebalance_plan(
 
     slots_needed = max(int(buy_k) - len(keep_items), 0)
     buy_items: list[dict[str, Any]] = []
+    skipped_unaffordable: list[str] = []
 
     if slots_needed > 0:
         for _, row in tradable_df.iterrows():
             sym = str(row["symbol"])
             if sym in kept_symbols:
+                continue
+            lp_val = float(row.get("last_price", 0.0)) if pd.notna(row.get("last_price")) else 0.0
+            s_sh, _, _, f_sh = _lot_sizing(sym, lp_val)
+            # Skip stocks that cannot afford even 1 minimum valid board lot (100 shares main/ChiNext, 200 shares STAR 688xxx)
+            if (target_exposure > 0.0 and s_sh <= 0) or (target_exposure <= 0.0 and f_sh <= 0):
+                skipped_unaffordable.append(sym)
                 continue
             grp = str(row.get("best_group", ""))
             if max_per_group > 0 and grp and group_counts.get(grp, 0) >= max_per_group:
@@ -529,6 +553,7 @@ def build_rebalance_plan(
         "keep": keep_items,
         "sell": sell_items,
         "buy": buy_items,
+        "skipped_unaffordable": skipped_unaffordable,
         "target_portfolio": target_portfolio,
         "regime_override_warning": warning,
     }
@@ -682,7 +707,7 @@ def render_daily_report_md(
         per_sugg = float(rebalance_plan.get("per_stock_budget_suggested", 0.0))
         lines.extend(
             [
-                f"## 二、持仓缓冲调仓清单（{buy_k}买{hold_rk}卖 · 限组 {mpg} · 股价≥{min_px or 0:.0f}元 · 20日均额≥{min_amt_wan:,.0f}万）",
+                f"## 二、持仓缓冲调仓清单（{buy_k}买{hold_rk}卖 · 限组 {mpg} · 股价≥{min_px or 0:g}元 · 20日均额≥{min_amt_wan:,.0f}万）",
                 "",
                 f"- 账户配置：总资金 **{cap_wan:,.0f} 万** | 当前红绿灯目标仓位 **{exp_pct:.0f}%** | 单票建议预算 **{per_sugg:,.0f} 元**（按 100 股整数手自动折算）",
                 "",
@@ -723,10 +748,11 @@ def render_daily_report_md(
                 "| :---: | :--- | :--- | :---: | :---: | :---: | :--- |",
             ]
         )
-        for idx, row in top_candidates.head(20).iterrows():
-            rf = str(row.get("risk_flags", "") or "正常")
+        for rank_num, row in enumerate(top_candidates.head(20).to_dict(orient="records"), start=1):
+            raw_rf = row.get("risk_flags")
+            rf = str(raw_rf).strip() if pd.notna(raw_rf) and str(raw_rf).strip() else "正常"
             lines.append(
-                f"| {idx + 1} | `{row['symbol']}` | {row.get('best_group', '-')} | "
+                f"| {rank_num} | `{row['symbol']}` | {row.get('best_group', '-')} | "
                 f"{float(row.get('final_score', 0.0)):.4f} | {float(row.get('expected_return', 0.0)):+.2f}% | "
                 f"{float(row.get('last_price', 0.0)):.2f} | {rf} |"
             )

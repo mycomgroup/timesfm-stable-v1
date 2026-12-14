@@ -136,7 +136,7 @@ def _estimate_avg_amount_20d(df: pd.DataFrame) -> float:
     if "close" in tail.columns and "volume" in tail.columns:
         cl = pd.to_numeric(tail["close"], errors="coerce")
         vol = pd.to_numeric(tail["volume"], errors="coerce")
-        est = (cl * vol * 100.0).dropna()
+        est = (cl * vol).dropna()
         if not est.empty:
             return float(est.mean())
     return 0.0
@@ -441,9 +441,7 @@ def run_prediction(
     ).reset_index(drop=True)
     selection_source = all_predictions
     if (cfg.risk_mode or "tag_only").strip().lower() == "filter" and "tradable" in all_predictions.columns:
-        tradable_only = all_predictions[all_predictions["tradable"] == True].copy()  # noqa: E712
-        if not tradable_only.empty:
-            selection_source = tradable_only
+        selection_source = all_predictions[all_predictions["tradable"] == True].copy()  # noqa: E712
     top_candidates = select_top_candidates(
         selection_source,
         cfg.top_k,

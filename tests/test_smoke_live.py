@@ -15,7 +15,7 @@ class SmokeLiveTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         env = os.environ.copy()
         env["STABLE_V1_ROOT"] = str(root)
-        env["PYTHONPATH"] = str(root / "app")
+        env["PYTHONPATH"] = f"{root / 'app'}:{env['PYTHONPATH']}" if env.get("PYTHONPATH") else str(root / "app")
         with tempfile.TemporaryDirectory(prefix="stable_v1_smoke_") as tmp_dir:
             out_dir = Path(tmp_dir) / "run"
             result = subprocess.run(

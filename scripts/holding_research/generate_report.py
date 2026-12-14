@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import matplotlib
@@ -16,7 +17,7 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CACHE_DIR = PROJECT_ROOT / "runs" / "holding_research_cache"
 RES_DIR = PROJECT_ROOT / "runs" / "holding_research_results"
-ARTIFACT_DIR = Path("/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/8fef8b9d-3aa8-4db7-a3bd-b6667740096c")
+ARTIFACT_DIR = Path(os.environ.get("TIMESFM_REPORT_ARTIFACT_DIR", str(PROJECT_ROOT / "runs" / "holding_research_artifacts")))
 
 
 def make_charts() -> Path:

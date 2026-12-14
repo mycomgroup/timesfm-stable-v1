@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 export STABLE_V1_ROOT="${ROOT_DIR}"
-export PYTHONPATH="${ROOT_DIR}/app"
+export PYTHONPATH="${ROOT_DIR}/app${PYTHONPATH:+:${PYTHONPATH}}"
 
 find_python_bin() {
   if [ -n "${PYTHON_BIN:-}" ]; then

@@ -13,7 +13,7 @@ class DoctorCliTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         env = os.environ.copy()
         env["STABLE_V1_ROOT"] = str(root)
-        env["PYTHONPATH"] = str(root / "app")
+        env["PYTHONPATH"] = f"{root / 'app'}:{env['PYTHONPATH']}" if env.get("PYTHONPATH") else str(root / "app")
         result = subprocess.run(
             [sys.executable, "-m", "timesfm_stable_v1.cli", "doctor", "--json"],
             check=True,

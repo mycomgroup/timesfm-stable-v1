@@ -82,9 +82,7 @@ def select_candidates_with_risk(
 
     source = df
     if mode == "filter" and "tradable" in df.columns:
-        tradable_df = df[df["tradable"] == True].copy()  # noqa: E712
-        if not tradable_df.empty:
-            source = tradable_df
+        source = df[df["tradable"] == True].copy()  # noqa: E712
 
     if max_per_group <= 0 or "best_group" not in source.columns:
         return select_top_candidates(source, top_k)
