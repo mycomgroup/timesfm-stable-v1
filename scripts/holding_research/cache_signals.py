@@ -13,6 +13,7 @@ import argparse
 import json
 import sys
 import time
+import os
 from pathlib import Path
 from typing import Any
 
@@ -32,8 +33,8 @@ from timesfm_stable_v1.providers import normalize_symbol
 from timesfm_stable_v1.scoring import score_predictions
 from timesfm_stable_v1.universe import get_stock_universe
 
-DEFAULT_MARKET_DB = "/home/antigravity/mycomgroup/timesfm-cn-forecast-clean/data/market.duckdb"
-DEFAULT_INDEX_DB = "/home/antigravity/mycomgroup/timesfm-cn-forecast-clean/data/index_market.duckdb"
+DEFAULT_MARKET_DB = os.environ.get("TIMESFM_MARKET_DB", str(PROJECT_ROOT / "data" / "market.duckdb"))
+DEFAULT_INDEX_DB = os.environ.get("TIMESFM_INDEX_DB", str(PROJECT_ROOT / "data" / "index_market.duckdb"))
 CACHE_DIR = PROJECT_ROOT / "runs" / "holding_research_cache"
 
 

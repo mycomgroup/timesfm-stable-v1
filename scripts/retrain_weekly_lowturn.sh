@@ -76,6 +76,12 @@ run_one() {
   if [ -n "${MARKET_PARQUET:-}" ]; then
     ARGS+=(--market-parquet "${MARKET_PARQUET}")
   fi
+  if [ -n "${TARGET_MODE:-}" ]; then
+    ARGS+=(--target-mode "${TARGET_MODE}")
+  fi
+  if [ -n "${FEATURE_SET:-}" ]; then
+    ARGS+=(--feature-set "${FEATURE_SET}")
+  fi
 
   echo "=== Retraining weekly low-turnover adapters: ${uni} (as_of=${AS_OF_DATE}, provider=${PROVIDER}) ==="
   "${PYTHON_BIN}" "${ARGS[@]}"

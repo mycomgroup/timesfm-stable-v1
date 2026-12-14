@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+import os
 from pathlib import Path
 
 import duckdb
@@ -29,7 +30,7 @@ from cache_signals import DEFAULT_INDEX_DB, DEFAULT_MARKET_DB, load_universe_con
 from fetch_latest_2026 import fetch_all_stocks
 
 CACHE_5YR = PROJECT_ROOT / "runs" / "holding_research_cache_5yr"
-IND_CSV = Path("/home/antigravity/mycomgroup/timesfm-cn-forecast-clean/data/industry_category.csv")
+IND_CSV = Path(os.environ.get("TIMESFM_INDUSTRY_CSV", str(PROJECT_ROOT / "data" / "industry_category.csv")))
 
 
 def select_ext300_pre2022() -> tuple[list[str], dict[str, list[str]]]:

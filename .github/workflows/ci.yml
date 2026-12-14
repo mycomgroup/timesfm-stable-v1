@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install lightweight test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install pandas numpy duckdb scikit-learn PyYAML pyarrow
+
+      - name: Validate shell script syntax
+        run: |
+          for script in scripts/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Run lightweight unit test suite
+        env:
+          PYTHONPATH: app
+        run: |
+          python -m unittest -v \
+            tests/test_artifacts.py \
+            tests/test_config.py \
+            tests/test_engineering_upgrades.py \
+            tests/test_holding_research.py \
+            tests/test_live_loop.py \
+            tests/test_modeling.py \
+            tests/test_portfolio_and_retrain.py \
+            tests/test_prediction_utils.py \
+            tests/test_scoring.py

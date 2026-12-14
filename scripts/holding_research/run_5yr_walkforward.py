@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+import os
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +47,7 @@ from timesfm_stable_v1.scoring import rank_pct
 
 CACHE_5YR = PROJECT_ROOT / "runs" / "holding_research_cache_5yr"
 OUT_5YR = PROJECT_ROOT / "runs" / "holding_research_results_5yr"
-ARTIFACT_DIR = Path("/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/8fef8b9d-3aa8-4db7-a3bd-b6667740096c")
+ARTIFACT_DIR = Path(os.environ.get("TIMESFM_REPORT_ARTIFACT_DIR", str(PROJECT_ROOT / "runs" / "holding_research_artifacts")))
 
 FULL_FEATURE_NAMES = get_feature_names("full")
 CTX_LEN = 30

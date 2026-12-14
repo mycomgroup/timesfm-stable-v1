@@ -88,6 +88,8 @@ def build_parser() -> argparse.ArgumentParser:
     retrain_parser.add_argument("--context-length", type=int, default=30)
     retrain_parser.add_argument("--train-days", type=int, default=200)
     retrain_parser.add_argument("--ridge-alpha", type=float, default=0.1)
+    retrain_parser.add_argument("--feature-set", choices=["full", "full_v2"], default="full")
+    retrain_parser.add_argument("--target-mode", choices=["price_delta", "return"], default="price_delta")
 
     eval_parser = subparsers.add_parser("eval-live", help="backfill realized T+horizon returns for historical runs")
     eval_parser.add_argument("--runs-dir", default=None, help="directory containing historical run folders")
@@ -97,6 +99,21 @@ def build_parser() -> argparse.ArgumentParser:
     eval_parser.add_argument("--profile-filter", default=None, help="optional substring filter on run/config name")
     eval_parser.add_argument("--round-trip-cost-pct", type=float, default=0.2)
     eval_parser.add_argument("--out-dir", default=None, help="output directory for live evaluation CSV/JSON reports")
+
+    sync_parser = subparsers.add_parser(
+        "sync-duckdb",
+        help="incrementally sync stock OHLCV and index close history into local DuckDB databases",
+    )
+    sync_parser.add_argument("--provider", choices=["eastmoney", "akshare"], default="eastmoney")
+    sync_parser.add_argument("--market-duckdb", default=None)
+    sync_parser.add_argument("--index-duckdb", default=None)
+    sync_parser.add_argument("--akshare-adjust", choices=["", "qfq", "hfq"], default="qfq")
+    sync_parser.add_argument("--end", default=None, help="sync end date YYYY-MM-DD (default: today)")
+    sync_parser.add_argument("--lookback-days", type=int, default=420)
+    sync_parser.add_argument("--overlap-days", type=int, default=5)
+    sync_parser.add_argument("--max-workers", type=int, default=6)
+    sync_parser.add_argument("--symbols", default=None, help="optional comma-separated 6-digit symbols override")
+    sync_parser.add_argument("--index-symbols", default="sh000906,sh000300,sh000905", help="comma-separated index symbols")
 
     doctor_parser = subparsers.add_parser("doctor", help="validate project health")
     doctor_parser.add_argument("--json", action="store_true")
@@ -166,6 +183,8 @@ def run_retrain_weekly(args: argparse.Namespace) -> int:
         context_len=int(args.context_length),
         train_days=int(args.train_days),
         ridge_alpha=float(args.ridge_alpha),
+        feature_set=str(getattr(args, "feature_set", "full")),
+        target_mode=str(getattr(args, "target_mode", "price_delta")),
         market_parquet=market_pq,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -489,6 +508,40 @@ def run_live(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def run_sync_duckdb(args: argparse.Namespace) -> int:
+    from .sync_duckdb import collect_universe_symbols, sync_duckdb_databases
+
+    root = get_project_root()
+    config_path = Path(args.config).resolve() if getattr(args, "config", None) else None
+    cfg = build_runtime_config(args, root, config_path=config_path)
+
+    if getattr(args, "symbols", None):
+        symbols = [s.strip() for s in str(args.symbols).split(",") if s.strip()]
+    else:
+        symbols = collect_universe_symbols(cfg)
+
+    idx_raw = str(getattr(args, "index_symbols", "") or "").strip()
+    index_symbols = tuple(s.strip() for s in idx_raw.split(",") if s.strip())
+
+    market_db = Path(cfg.market_duckdb or (root / "data" / "market.duckdb"))
+    index_db = Path(cfg.index_duckdb) if cfg.index_duckdb else (root / "data" / "index_market.duckdb")
+
+    result = sync_duckdb_databases(
+        symbols=symbols,
+        market_duckdb=market_db,
+        index_duckdb=index_db,
+        index_symbols=index_symbols,
+        provider=str(args.provider),
+        akshare_adjust=str(args.akshare_adjust),
+        end_date=getattr(args, "end", None),
+        lookback_days=int(args.lookback_days),
+        overlap_days=int(args.overlap_days),
+        max_workers=int(args.max_workers),
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
 def main() -> int:
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     parser = build_parser()
@@ -501,6 +554,8 @@ def main() -> int:
         return run_retrain_weekly(args)
     if args.command == "eval-live":
         return run_eval_live(args)
+    if args.command == "sync-duckdb":
+        return run_sync_duckdb(args)
     raise ValueError(f"unknown command: {args.command}")
 
 
